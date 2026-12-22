@@ -61,3 +61,21 @@ Done: one blocker (a machine with no OEE was dropped from the six-big-losses) an
 Implement phase 2 of the spec: the FactoryAgent Durable Object (an AIChatAgent running Llama 3.3 with intent-routed tools, a forced first tool call, guards and a daily AI budget), the ten tools over the pure domain code, the DemoBudget Durable Object, the Worker routing with per-visitor sessions, rate limits and an optional passcode gate, and the React chat UI with example prompts, a factory panel, notes and a reset button.
 
 Done: the agent, tools, DemoBudget, Worker routing with the passcode gate, wrangler bindings and the chat UI, with 150 passing unit tests (agent, tools, server and client helpers) and a successful build that keeps the `FactoryAgent` class name; the shift-report tool answers "not available yet" until phase 3.
+
+## 2026-12-22 — Assistant → review sub-agent, phase 2 (summary)
+
+Review the phase 2 pull request against the spec, checking the real SDK semantics rather than the faked base class: session isolation and routing, which methods a browser can call, guards before any AI call, the daily budget, the passcode gate, the tools, the UI rules and the free-plan limits. Later prompts asked it to re-check the fixes, the rebuilt lockfile and one remaining guard gap.
+
+Done: found that the chat could never connect (an SDK version mismatch the unit tests could not see, because they fake the base class), that the guards trusted history sent by the browser, and four smaller issues; all fixed (pinned SDK, a login-free runtime smoke test, server-side turn counter and size cap), then approved and merged.
+
+## 2026-12-22 — Owner
+
+> There was some ci checks that failed
+
+Done: the lockfile had been rebuilt with a newer npm than CI uses; it was rebuilt under Node 22 / npm 10 and CI went green.
+
+## 2026-12-22 — Assistant → implementation sub-agent, phase 3 (summary)
+
+Implement phase 3 of the spec: the ShiftReportWorkflow (six durable steps that call the agent for every computation, an LLM narrative with retries and a grounded-or-template fallback), starting it from the chat tool, progress shown in the UI, reports stored in the agent's SQLite table, and a scheduled follow-up message; plus a runtime test that runs the real Workflow and Agent without a Cloudflare login.
+
+Done: the workflow, the agent's report methods, callbacks and follow-up, the progress panel and the `workflows` binding, with unit tests and a Workers-runtime test that runs the real Agent and Workflow end to end (template narrative, stored report, follow-up message) with no login.

@@ -5,6 +5,18 @@ export const MAX_NOTES = 20;
 export const MAX_NOTE_CHARS = 200;
 export const MAX_FOLLOW_UPS = 5;
 
+/** The shift report workflow's six steps, in order (shared with the panel). */
+export const REPORT_STEPS = [
+  { id: "collect-oee", label: "Collect OEE" },
+  { id: "wear-trends", label: "Wear trends" },
+  { id: "downtime", label: "Downtime" },
+  { id: "narrative", label: "Narrative" },
+  { id: "save-report", label: "Save report" },
+  { id: "schedule-follow-up", label: "Schedule follow-up" },
+] as const;
+
+export type ReportStepId = (typeof REPORT_STEPS)[number]["id"];
+
 export interface Note {
   id: string;
   text: string;
@@ -20,10 +32,13 @@ export interface ReportSummary {
   narrative_source: "llm" | "template";
 }
 
+/** `step` is the last step that finished ("queued" before the first one);
+ *  the panel shows the one after it as running, or as failed on "error". */
 export interface ActiveReport {
   instanceId: string;
-  step: string;
+  step: ReportStepId | "queued";
   status: "running" | "complete" | "error";
+  /** 0 to 100. */
   percent: number;
   message: string;
 }
@@ -54,4 +69,28 @@ export function initialState(now: number): FactoryState {
     followUps: [],
     lastActiveAt: now,
   };
+}
+
+export type StepStatus = "pending" | "running" | "complete" | "error";
+
+/** The six steps with their status for the panel: those up to `step` are
+ *  done, the next is running (or failed when the report errored). */
+export function stepStatuses(
+  active: ActiveReport | null,
+): { id: ReportStepId; label: string; status: StepStatus }[] {
+  const done = active
+    ? REPORT_STEPS.findIndex((s) => s.id === active.step) + 1
+    : 0;
+  return REPORT_STEPS.map((s, i) => ({
+    id: s.id,
+    label: s.label,
+    status:
+      i < done
+        ? "complete"
+        : i === done && active
+          ? active.status === "error"
+            ? "error"
+            : "running"
+          : "pending",
+  }));
 }

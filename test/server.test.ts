@@ -4,6 +4,7 @@ const routeAgentRequest = vi.hoisted(() => vi.fn());
 vi.mock("agents", () => ({ routeAgentRequest }));
 vi.mock("../src/agent", () => ({ FactoryAgent: class {} }));
 vi.mock("../src/budget", () => ({ DemoBudget: class {} }));
+vi.mock("../src/workflow", () => ({ ShiftReportWorkflow: class {} }));
 
 import server from "../src/server";
 import { accessToken } from "../src/access";
@@ -144,5 +145,18 @@ describe("passcode gate (criterion 13)", () => {
 
   it("only takes POST", async () => {
     expect((await get("/api/access")).status).toBe(405);
+  });
+});
+
+describe("exports (criterion 19)", () => {
+  it("exports the agent, the budget and the workflow classes", async () => {
+    const m = await import("../src/server");
+    expect(Object.keys(m)).toEqual(
+      expect.arrayContaining([
+        "FactoryAgent",
+        "DemoBudget",
+        "ShiftReportWorkflow",
+      ]),
+    );
   });
 });

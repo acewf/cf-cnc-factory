@@ -374,12 +374,4 @@ describe("housekeeping", () => {
     await agent.sweepIdle();
     expect(destroy).toHaveBeenCalledTimes(1);
   });
-
-  it("start_shift_report is not available until the workflow is wired", async () => {
-    const { agent } = make();
-    expect(await agent.startShiftReport("previous_shift")).toMatchObject({
-      ok: false,
-      error: "not_available",
-    });
-  });
 });

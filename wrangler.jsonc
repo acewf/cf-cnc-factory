@@ -16,6 +16,13 @@
       { "name": "DemoBudget", "class_name": "DemoBudget" },
     ],
   },
+  "workflows": [
+    {
+      "name": "shift-report",
+      "binding": "SHIFT_REPORT",
+      "class_name": "ShiftReportWorkflow",
+    },
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FactoryAgent", "DemoBudget"] },
   ],

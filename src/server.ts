@@ -13,6 +13,7 @@ import { classifyRequest } from "./routes";
 
 export { FactoryAgent } from "./agent";
 export { DemoBudget } from "./budget";
+export { ShiftReportWorkflow } from "./workflow";
 
 const MAX_BODY_CHARS = 512;
 
