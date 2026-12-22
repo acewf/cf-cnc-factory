@@ -247,3 +247,17 @@ describe("narrative step (criterion 15)", () => {
     expect(responseText(null)).toBe("");
   });
 });
+
+describe("responseText with both shapes", () => {
+  it("reads exactly one of response and choices[0].message.content", () => {
+    const both = {
+      response: "Plant OEE was 71%.",
+      choices: [{ message: { content: "Plant OEE was 71%." } }],
+    };
+    expect(responseText(both)).toBe("Plant OEE was 71%.");
+    expect(
+      responseText({ choices: [{ message: { content: " only choices " } }] }),
+    ).toBe("only choices");
+    expect(responseText({ response: "", choices: [] })).toBe("");
+  });
+});

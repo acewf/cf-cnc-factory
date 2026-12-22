@@ -91,3 +91,25 @@ Done: approved; two small issues fixed before merge (two reports could start fro
 Write the README for reviewers (the domain in three lines, the four requirements mapped to files, architecture, example prompts with expected answers, demo access, limitations, local development and the owner's deploy steps, AI disclosure), take a UI screenshot from a local run, and bring this file up to date. The live deploy and the validated-prompts runs wait for the owner's Cloudflare login.
 
 Done: README with the requirement map, architecture, example prompts, an empty validated-prompts table, demo access, limitations and deploy steps, plus a UI screenshot (`docs/screenshot.png`) and this file brought up to date; the live deploy and prompt runs are still the owner's.
+
+## 2026-12-22 — Assistant → review sub-agent, phase 4 (summary)
+
+Review the phase 4 pull request: that every file, name and number the README cites exists and is right, that the expected answers are what the tools return, the deploy steps and the minimum API-token permissions against Cloudflare's API reference, and that nothing private landed. A second prompt asked it to check the fixes.
+
+Done: one blocker (expected answers that the tools could not produce) and four small items; fixed, approved and merged.
+
+## 2026-12-22 — Owner
+
+> i don't see Account Resources in token, just have Client IP address filtering
+
+> retry
+
+> ok, the file is saved with the values
+
+Done: explained the current token screen (the account is chosen in the permission policy's scope); the owner saved a user API token with Workers Scripts Edit and Workers AI Read in a private file on the build machine; deployed to https://demo.undrd.app.
+
+## 2026-12-22 — Assistant → implementation sub-agent, live stream fix (summary)
+
+The first live validation run returned doubled text and failed tool calls. Root cause: Workers AI now sends each streamed token and tool-call fragment twice (legacy and OpenAI-style fields) and the provider library reads both. Normalise the stream before the provider sees it, accept string booleans and numbers in tool inputs, and prove both with tests built from a captured stream.
+
+Done: stream normaliser around the AI binding (`src/ai-binding.ts`), lenient boolean and integer tool inputs, narrative reader that takes one of two text fields, tests built from a captured stream (raw binding reproduces the bug, normalised one does not); a limited live check showed single, correct tool calls.

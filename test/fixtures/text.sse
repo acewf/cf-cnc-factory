@@ -1,0 +1,14 @@
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":null}],"response":"Hel","tool_calls":[]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":null}],"response":"lo","tool_calls":[]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}],"response":" the","tool_calls":[]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{"content":"re"},"finish_reason":null}],"response":"re","tool_calls":[]}
+
+data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"response":"","tool_calls":[]}
+
+data: {"response":"","usage":{"prompt_tokens":1,"completion_tokens":4,"total_tokens":5}}
+
+data: [DONE]
+
