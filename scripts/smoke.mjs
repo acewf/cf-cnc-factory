@@ -5,7 +5,7 @@
 // between agents and @cloudflare/ai-chat shows up here as a 500.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -114,6 +114,15 @@ function chatOverWebSocket(text) {
 }
 
 try {
+  // Workflow callbacks find the agent by class name, so the bundle must keep
+  // the names (criterion 19).
+  const bundle = readFileSync("dist/cf_cnc_factory/index.js", "utf8");
+  check(
+    "bundle keeps the class names FactoryAgent and ShiftReportWorkflow",
+    /\bFactoryAgent\s*=\s*class\b/.test(bundle) &&
+      /\bShiftReportWorkflow\s*=\s*class\b/.test(bundle) &&
+      /export\s*\{[^}]*\bShiftReportWorkflow\b/.test(bundle),
+  );
   await waitUp();
   const get = (path) => fetch(`http://${BASE}${path}`);
 

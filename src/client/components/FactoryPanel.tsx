@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { pct } from "../../domain/format";
+import type { ShiftReport } from "../../domain/types";
+import { ReportProgress } from "./ReportProgress";
 import type { Snapshot } from "../../snapshot";
-import type { FactoryState } from "../../state";
+import type { FactoryState, ReportSummary } from "../../state";
 
 function Section({
   title,
@@ -35,14 +37,51 @@ function countdown(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function NewestReport({
+  summary,
+  onLoad,
+}: {
+  summary: ReportSummary;
+  onLoad: (id: string) => Promise<ShiftReport | null>;
+}) {
+  const [report, setReport] = useState<ShiftReport | null>(null);
+  return (
+    <li className="text-xs text-text-secondary">
+      <details
+        onToggle={(e) => {
+          if (e.currentTarget.open && !report) {
+            onLoad(summary.id)
+              .then(setReport)
+              .catch((err) => console.error("report failed", err));
+          }
+        }}
+      >
+        <summary className="cursor-pointer">
+          {summary.shift_key} · OEE {pct(summary.oee)}
+        </summary>
+        <p className="mt-1 text-text-secondary">
+          {report ? report.narrative : "Loading…"}
+        </p>
+        {report && (
+          <p className="mt-1 text-text-muted">
+            Narrative: {report.narrative_source}
+          </p>
+        )}
+      </details>
+    </li>
+  );
+}
+
 export function FactoryPanel({
   snapshot,
   state,
   onRemoveNote,
+  onLoadReport,
 }: {
   snapshot: Snapshot | null;
   state: FactoryState | undefined;
   onRemoveNote: (id: string) => void;
+  onLoadReport: (id: string) => Promise<ShiftReport | null>;
 }) {
   const followUps = state?.followUps ?? [];
   const now = useNow(followUps.length > 0);
@@ -150,14 +189,21 @@ export function FactoryPanel({
         )}
       </Section>
 
-      {reports.length > 0 && (
+      {(reports.length > 0 || state?.activeReport) && (
         <Section title="Reports">
+          {state?.activeReport && (
+            <ReportProgress active={state.activeReport} />
+          )}
           <ul className="flex flex-col gap-1">
-            {reports.map((r) => (
-              <li key={r.id} className="text-xs text-text-secondary">
-                {r.shift_key} · OEE {pct(r.oee)}
-              </li>
-            ))}
+            {reports.map((r, i) =>
+              i === 0 ? (
+                <NewestReport key={r.id} summary={r} onLoad={onLoadReport} />
+              ) : (
+                <li key={r.id} className="text-xs text-text-secondary">
+                  {r.shift_key} · OEE {pct(r.oee)}
+                </li>
+              ),
+            )}
           </ul>
         </Section>
       )}

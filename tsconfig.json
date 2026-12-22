@@ -2,7 +2,7 @@
   "extends": "agents/tsconfig",
   "compilerOptions": {
     "resolveJsonModule": true,
-    "types": ["node", "vite/client"]
+    "types": ["node", "vite/client", "@cloudflare/vitest-plugin/types"]
   },
   "include": [
     "src",
@@ -10,6 +10,7 @@
     "scripts",
     "env.d.ts",
     "vite.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "vitest.workers.config.ts"
   ]
 }

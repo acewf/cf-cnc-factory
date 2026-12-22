@@ -51,7 +51,8 @@ function Session({ sessionId }: { sessionId: string }) {
   });
 
   const overlayVersion = state?.overlayVersion;
-  const reportCount = state?.reports.length;
+  // The list stops growing at five, so key on the newest report, not its count.
+  const newestReport = state?.reports[0]?.id;
   useEffect(() => {
     if (!connected) return;
     let live = true;
@@ -64,7 +65,7 @@ function Session({ sessionId }: { sessionId: string }) {
     };
     // agent is a new object each render; the stub is stable per connection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected, overlayVersion, reportCount]);
+  }, [connected, overlayVersion, newestReport]);
 
   return (
     <>
@@ -80,6 +81,7 @@ function Session({ sessionId }: { sessionId: string }) {
           snapshot={snapshot}
           state={state}
           onRemoveNote={(id) => void agent.stub.removeNote(id)}
+          onLoadReport={(id) => agent.stub.getReport(id)}
         />
       </div>
       {toast && <Toast message={toast} onClose={closeToast} />}

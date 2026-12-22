@@ -13,10 +13,32 @@ import {
 } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
 import { FACTORY, FACTORY_NOW } from "./data";
-import type { Classification, DeviceId } from "./domain/types";
+import { resolvePeriod, PeriodError } from "./domain/calendar";
+import {
+  assembleReport,
+  narrativeIsGrounded,
+  reportDowntimePart,
+  reportFacts,
+  reportMarkdown,
+  reportOeePart,
+  reportWearPart,
+  templateNarrative,
+  type ReportShift,
+} from "./domain/report";
+import type {
+  Classification,
+  DeviceId,
+  ReportDowntimePart,
+  ReportOeePart,
+  ReportParts,
+  ReportWearPart,
+  ShiftReport,
+} from "./domain/types";
+import { toolStatus } from "./domain/wear";
 import {
   contextChars,
   failOpenLimit,
+  FOLLOW_UP_DELAY_DEFAULT_S,
   guardTurn,
   isQuotaError,
   lastUserText,
@@ -37,8 +59,15 @@ import {
   removeNote,
 } from "./session";
 import { buildSnapshot, type Snapshot } from "./snapshot";
-import { initialState, MAX_FOLLOW_UPS, type FactoryState } from "./state";
+import {
+  initialState,
+  MAX_FOLLOW_UPS,
+  REPORT_STEPS,
+  type ActiveReport,
+  type FactoryState,
+} from "./state";
 import { buildTools, type ToolHost } from "./tools";
+import type { NarrativeResult, ReportProgressMessage } from "./workflow";
 
 const IDLE_DAYS = 7;
 const HISTORY_MESSAGES = 10;
@@ -46,6 +75,15 @@ const HISTORY_MESSAGES = 10;
 interface FollowUpPayload {
   id: string;
   message: string;
+}
+
+const MAX_REPORTS = 5;
+/** A follow-up is scheduled only when the soonest due tool is within this. */
+const FOLLOW_UP_ETA_H = 8;
+const TERMINAL_STATUSES = ["complete", "errored", "terminated"];
+
+function toolLabel(n: number): string {
+  return `T${String(n).padStart(2, "0")}`;
 }
 
 export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
@@ -77,6 +115,12 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     return this.sql<Classification>`
       SELECT device_id, stop_id AS start_event_id, reason_code, note
       FROM classifications`;
+  }
+
+  private report(id: string): ShiftReport | null {
+    const rows = this.sql<{ json: string }>`
+      SELECT json FROM reports WHERE id = ${id}`;
+    return rows.length ? (JSON.parse(rows[0].json) as ShiftReport) : null;
   }
 
   private touch() {
@@ -129,13 +173,69 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     return { ok: true, id, notes: notes.length };
   }
 
-  async startShiftReport(_shift: "previous_shift" | "current_shift") {
-    // Wired to ShiftReportWorkflow in the next phase.
+  async startShiftReport(shift: ReportShift) {
+    try {
+      resolvePeriod(FACTORY.plant, shift, FACTORY_NOW);
+    } catch (e) {
+      if (e instanceof PeriodError) {
+        return { ok: false, error: e.code, message: e.message };
+      }
+      throw e;
+    }
+    const running = await this.runningReport();
+    if (running) {
+      return {
+        ok: true,
+        already_running: true,
+        instance_id: running.instanceId,
+        message:
+          "A shift report is already running; its progress shows in the panel.",
+      };
+    }
+    // The state is set first, under the id the workflow will use, so a
+    // progress callback that races this method finds it there.
+    const instanceId = crypto.randomUUID();
+    this.setState({
+      ...this.state,
+      activeReport: {
+        instanceId,
+        step: "queued",
+        status: "running",
+        percent: 0,
+        message: "Starting the shift report",
+      },
+    });
+    try {
+      await this.runWorkflow("SHIFT_REPORT", { shift }, { id: instanceId });
+    } catch (e) {
+      console.error("shift report did not start", e);
+      this.setState({ ...this.state, activeReport: null });
+      return {
+        ok: false,
+        error: "start_failed",
+        message: "The shift report could not be started; please try again.",
+      };
+    }
     return {
-      ok: false,
-      error: "not_available",
-      message: "The shift report is not available yet.",
+      ok: true,
+      instance_id: instanceId,
+      message: "Shift report started; its progress shows in the panel.",
     };
+  }
+
+  /** The report in flight, if its workflow still is. A state left "running"
+   *  by a workflow that is gone does not block the next report. */
+  private async runningReport(): Promise<ActiveReport | null> {
+    const active = this.state.activeReport;
+    if (active?.status !== "running") return null;
+    try {
+      const s = await this.getWorkflowStatus("SHIFT_REPORT", active.instanceId);
+      if (!TERMINAL_STATUSES.includes(s.status)) return active;
+    } catch {
+      // Not found: nothing is running under that id.
+    }
+    this.setState({ ...this.state, activeReport: null });
+    return null;
   }
 
   async scheduleFollowUp(input: { minutes: number; message: string }) {
@@ -160,6 +260,108 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
       ],
     });
     return { ok: true, id, in_minutes: input.minutes };
+  }
+
+  // ---- RPC for the shift report workflow ---------------------------------
+  // Public methods of the Durable Object, reached over RPC by the workflow
+  // only: a browser can call just the @callable ones below.
+
+  reportOee(shift: ReportShift): ReportOeePart {
+    return reportOeePart(FACTORY, this.overlay(), shift);
+  }
+
+  reportWear(): ReportWearPart {
+    return reportWearPart(FACTORY, FACTORY_NOW);
+  }
+
+  reportDowntime(shift: ReportShift): ReportDowntimePart {
+    return reportDowntimePart(FACTORY, this.overlay(), shift);
+  }
+
+  /** The figures the narrative may quote (the workflow does no formatting). */
+  reportFacts(parts: ReportParts): Record<string, unknown> {
+    return reportFacts(parts);
+  }
+
+  /** Store the report; the id is the workflow instance's, so a retried step
+   *  replaces its own row. The text is the model's only when it is grounded
+   *  in the figures, otherwise the template's. */
+  async saveReport(
+    parts: ReportParts,
+    narrative: NarrativeResult,
+    id: string,
+  ): Promise<string> {
+    if (narrative.reason === "quota") {
+      this.ctx.waitUntil(this.env.DemoBudget.getByName("global").exhaust());
+    }
+    const llm =
+      narrative.text !== null && narrativeIsGrounded(narrative.text, parts);
+    const report = assembleReport(
+      parts,
+      this.state.notes.map((n) => n.text),
+      llm ? narrative.text! : templateNarrative(parts),
+      llm ? "llm" : "template",
+      FACTORY_NOW,
+    );
+    const createdAt = Date.now();
+    void this
+      .sql`INSERT OR REPLACE INTO reports(id, shift_key, created_at, json)
+      VALUES (${id}, ${report.shift_key}, ${createdAt}, ${JSON.stringify(report)})`;
+    void this.sql`DELETE FROM reports WHERE id NOT IN
+      (SELECT id FROM reports ORDER BY created_at DESC LIMIT ${MAX_REPORTS})`;
+    this.setState({
+      ...this.state,
+      reports: [
+        {
+          id,
+          shift_key: report.shift_key,
+          created_at: createdAt,
+          oee: report.oee,
+          narrative_source: report.narrative_source,
+        },
+        ...this.state.reports.filter((r) => r.id !== id),
+      ].slice(0, MAX_REPORTS),
+    });
+    return id;
+  }
+
+  /** Queue the fixed follow-up about the soonest due tool, but only when it
+   *  is within FOLLOW_UP_ETA_H hours of running time. */
+  async scheduleReportFollowUp(
+    reportId: string,
+  ): Promise<{ scheduled: boolean; id?: string; reason?: string }> {
+    const tool = toolStatus(FACTORY, FACTORY_NOW).find((t) => t.due);
+    if (!tool || tool.eta_run_h === null || tool.eta_run_h > FOLLOW_UP_ETA_H) {
+      return { scheduled: false, reason: "no_tool_due_soon" };
+    }
+    const id = `report:${reportId}`;
+    if (this.state.followUps.some((f) => f.id === id)) {
+      return { scheduled: true, id };
+    }
+    if (!canAddFollowUp(this.state.followUps)) {
+      return { scheduled: false, reason: "too_many_follow_ups" };
+    }
+    const delayS = numberVar(
+      this.env.FOLLOW_UP_DELAY_S,
+      FOLLOW_UP_DELAY_DEFAULT_S,
+    );
+    const message =
+      `Follow-up on the shift report: ${tool.device_name} (${tool.device_id}) ` +
+      `${toolLabel(tool.tool_number)} is ${tool.life_state}` +
+      `${tool.est_parts_to_limit !== null ? `, about ${tool.est_parts_to_limit} parts from its wear limit` : ""}` +
+      `${tool.eta_local ? `, around ${tool.eta_local}` : ""}. Plan the tool change.`;
+    await this.schedule<FollowUpPayload>(delayS, "reportFollowUp", {
+      id,
+      message,
+    });
+    this.setState({
+      ...this.state,
+      followUps: [
+        ...this.state.followUps,
+        { id, at: Date.now() + delayS * 1000, message },
+      ],
+    });
+    return { scheduled: true, id };
   }
 
   // ---- chat ---------------------------------------------------------------
@@ -247,35 +449,104 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
   }
 
   @callable()
-  getReport(id: string): unknown {
-    const rows = this.sql<{ json: string }>`
-      SELECT json FROM reports WHERE id = ${id}`;
-    return rows.length ? JSON.parse(rows[0].json) : null;
+  getReport(id: string): ShiftReport | null {
+    return this.report(id);
   }
 
   // ---- scheduled callbacks ------------------------------------------------
 
   /** Persist a fixed assistant message (no model call) and tell the clients. */
-  private async say(text: string, type: string) {
+  private async say(text: string, type?: string, id?: string) {
     await this.waitUntilStable();
+    if (id && this.messages.some((m) => m.id === id)) return;
     const message: UIMessage = {
-      id: crypto.randomUUID(),
+      id: id ?? crypto.randomUUID(),
       role: "assistant",
       parts: [{ type: "text", text }],
     };
     await this.persistMessages([...this.messages, message]);
-    this.broadcast(JSON.stringify({ type, message: text }));
+    if (type) this.broadcast(JSON.stringify({ type, message: text }));
   }
 
-  async userFollowUp(payload: FollowUpPayload) {
+  private async followUp(payload: FollowUpPayload, text: string) {
     try {
-      await this.say(`Reminder: ${payload.message}`, "follow-up");
+      await this.say(text, "follow-up");
     } finally {
       this.setState({
         ...this.state,
         followUps: this.state.followUps.filter((f) => f.id !== payload.id),
       });
     }
+  }
+
+  async userFollowUp(payload: FollowUpPayload) {
+    await this.followUp(payload, `Reminder: ${payload.message}`);
+  }
+
+  /** The report's own follow-up: a fixed message, no model call. */
+  async reportFollowUp(payload: FollowUpPayload) {
+    await this.followUp(payload, payload.message);
+  }
+
+  // ---- workflow callbacks -------------------------------------------------
+
+  async onWorkflowProgress(
+    _workflowName: string,
+    instanceId: string,
+    progress: unknown,
+  ) {
+    const p = progress as Partial<ReportProgressMessage>;
+    const step = REPORT_STEPS.find((s) => s.id === p.step);
+    if (!step) return;
+    const cur = this.state.activeReport;
+    const percent = Math.round(Math.min(1, Math.max(0, p.percent ?? 0)) * 100);
+    // A replayed workflow re-sends its earlier steps; never go backwards.
+    if (cur?.instanceId === instanceId && percent < cur.percent) return;
+    this.setState({
+      ...this.state,
+      activeReport: {
+        instanceId,
+        step: step.id,
+        status: "running",
+        percent,
+        message: typeof p.message === "string" ? p.message.slice(0, 100) : "",
+      },
+    });
+  }
+
+  async onWorkflowComplete(
+    _workflowName: string,
+    instanceId: string,
+    result?: unknown,
+  ) {
+    const reportId = (result as { reportId?: unknown } | undefined)?.reportId;
+    if (this.state.activeReport?.instanceId === instanceId) {
+      this.setState({ ...this.state, activeReport: null });
+    }
+    if (typeof reportId !== "string") return;
+    const report = this.report(reportId);
+    if (!report) return;
+    await this.say(reportMarkdown(report), undefined, `report-${reportId}`);
+  }
+
+  async onWorkflowError(
+    _workflowName: string,
+    instanceId: string,
+    error: string,
+  ) {
+    console.error("shift report failed", error);
+    const cur = this.state.activeReport;
+    if (cur?.instanceId === instanceId) {
+      this.setState({
+        ...this.state,
+        activeReport: { ...cur, status: "error", message: "The report failed" },
+      });
+    }
+    await this.say(
+      "The shift report could not be completed. Please try again.",
+      undefined,
+      `report-error-${instanceId}`,
+    );
   }
 
   async sweepIdle() {
