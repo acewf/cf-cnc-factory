@@ -67,7 +67,7 @@ export function summarizeOee(o: Out, scope?: string): string {
       const d = devices.find((x) => x.device_id === e.device_id);
       return `${d ? who(d.name, d.device_id) : e.device_id} (${reasonText(e.reason)})`;
     });
-    parts.push(`Not rated: ${names.join(", ")}.`);
+    parts.push(`Left out of the plant OEE: ${names.join(", ")}.`);
   }
   return fit(parts);
 }
@@ -140,7 +140,14 @@ const toolLine = (t: Out) => {
   return `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)} — ${accel}${life}, about ${t.eta_run_h} h, ${t.eta_local}`;
 };
 
-export function summarizeTools(o: Out, scope?: string): string {
+/** `inScope` is every tool of the machine filter (not cut by only_due or
+ *  limit), so "accelerating" is decided over all of them, not just the rows
+ *  returned. */
+export function summarizeTools(
+  o: Out,
+  scope?: string,
+  inScope: Out[] = o.tools ?? [],
+): string {
   const rows: Out[] = o.tools ?? [];
   const on = scope ? ` on ${scope}` : "";
   if (!rows.length) return fit([`No tools${on} match.`]);
@@ -152,16 +159,18 @@ export function summarizeTools(o: Out, scope?: string): string {
     (t, i) =>
       `${i === 0 ? (due.length ? "Due first:" : "Soonest:") : "Then"} ${toolLine(t)}.`,
   );
-  const fast = rows.filter((t) => t.accelerating);
+  const key = (t: Out) => `${t.device_id}/${t.tool_number}`;
+  const fast = inScope.filter((t) => t.accelerating);
+  const ratio = (t: Out) => Math.round(t.accel_ratio * 10) / 10;
   // an accelerating tool already shown with "accelerating (ratio x)" is not
   // stated twice; the full sentence is for one that is not in the shown lines
   const accelFor = (shown: Out[]) => {
     if (!fast.length) return `No tool${on} is accelerating.`;
-    if (fast.every((t) => shown.includes(t)))
-      return rows.length > fast.length
+    if (fast.every((t) => shown.some((x) => key(x) === key(t))))
+      return inScope.length > fast.length
         ? `No other tool${on} is accelerating.`
         : "";
-    return `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? `; no other tool${on} is accelerating` : ""}.`;
+    return `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${ratio(t)}`).join("; ")} (flag at 1.5 or more)${inScope.length > fast.length ? `; no other tool${on} is accelerating` : ""}.`;
   };
   if (!lines.length)
     return fit([`No tool${on} is near its limit.`, accelFor([])]);

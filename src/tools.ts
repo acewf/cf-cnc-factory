@@ -308,15 +308,16 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
 
     get_tool_status: tool({
       ...TOOL_SPECS.get_tool_status,
-      execute: (input) =>
-        guarded(
+      execute: (input) => {
+        // every tool of the machine filter, for the acceleration sentence
+        let inScope: ReturnType<typeof toolStatus> = [];
+        return guarded(
           () => {
-            const rows = toolStatus(FACTORY, FACTORY_NOW).filter(
+            inScope = toolStatus(FACTORY, FACTORY_NOW).filter(
               (t) =>
-                (!dev(input).device_id ||
-                  t.device_id === dev(input).device_id) &&
-                (!input.only_due || t.due),
+                !dev(input).device_id || t.device_id === dev(input).device_id,
             );
+            const rows = inScope.filter((t) => !input.only_due || t.due);
             return {
               total: rows.length,
               tools: rows.slice(0, input.limit).map((t) => ({
@@ -343,9 +344,10 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               })),
             };
           },
-          (o) => summarizeTools(o, scopeOf(input)),
+          (o) => summarizeTools(o, scopeOf(input), inScope),
           dev(input).ignored,
-        ),
+        );
+      },
     }),
 
     get_measurements: tool({
