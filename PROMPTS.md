@@ -1,0 +1,45 @@
+# Prompt history
+
+AI-assisted coding (Claude Code). The commits are the owner's; this file is the disclosure that Cloudflare asks for ("AI-assisted coding is encouraged, but you have to submit prompt history").
+
+Entries are oldest first. **Owner** entries quote the owner's prompt verbatim. **Assistant** entries summarise the prompts that the coordinating assistant gave its sub-agents (research, implementation, review), without private source code. Each entry ends with one line on what was done.
+
+---
+
+## 2026-12-22 — Owner
+
+> ok, lets delete the repo you just created. lets go ahead and implement the undrd product, since is also something we can include in the current product.
+> We will need to create a factory for them, we can call if CF CNC factory, make sure we can collect the prompts, since they mention AI-assisted coding is encouraged, but you have to submit prompt history.
+> The Undrd repo is private, but we need to share some data with them, lets make a small repo for the chat bot, and later we can merge that as an app inside the undrd monorepo, lets create a new session under the quality-control remote sessions, so new session can have full context, when starting it should use the issue-pipeline skill to investigate needs including creating the synthetic data needed, we probably also need to create a user so they can try it out.
+
+Context: the optional assignment in Cloudflare's job application form (Senior Software Engineer, Developer Productivity):
+
+> Build an AI-powered application on Cloudflare. It should include: an LLM (recommended Llama 3.3 on Workers AI, or an external LLM); workflow / coordination (recommended Workflows, Workers or Durable Objects); user input via chat or voice (recommended Pages or Realtime); memory or state. AI-assisted coding is encouraged, but you must submit the prompt history.
+
+Done: a new working session was started on the private Undrd monorepo with the brief below.
+
+## 2026-12-22 — Assistant → new working session (summary)
+
+Brief for the session that builds this: build "CF CNC Factory", a small self-contained chat agent for Undrd Control on Cloudflare (Workers AI Llama 3.3, Durable Objects / Workflows, chat UI, memory), in a separate private repo that can later merge into the Undrd monorepo as an app. Synthetic data only, no private code or secrets; a demo user for reviewers; keep this file from the first commit; commits under the owner's identity with no AI trailers; the owner runs `wrangler login` himself. Research first and show the owner the spec and the demo-user approach before implementing.
+
+Done: opened a tracking issue on the private monorepo and started the research stage.
+
+## 2026-12-22 — Assistant → research sub-agent (summary)
+
+Research the Cloudflare platform as it is today (Agents SDK, `AIChatAgent`, state and SQL storage, scheduling, Workflows, Workers AI tool calling with Llama 3.3, pricing, rate limiting), the Undrd domain definitions worth porting (OEE, six big losses, downtime reasons, shift calendar, parts-to-limit, tool life, alerts), and design a seeded synthetic demo factory whose figures are known in advance so tests can assert the chat answers. Compare ways to let unknown reviewers in. Return an implementation spec with acceptance criteria, file layout, tests, risks, phases and the owner's open questions. Follow-up prompts asked it to pin two vague points (which tools count as "due"; which shifts get random background stops) and then to fold in the owner's answers.
+
+Done: a spec with 21 acceptance criteria, a 5-machine synthetic factory (3–16 Dec 2026) with pinned answers for 8 example prompts, and 4 implementation phases.
+
+## 2026-12-22 — Owner (answers to the spec's open questions)
+
+- Demo access: **"Open demo (Recommended)"**
+- Workers plan / daily AI cap: **"Free, 25 turns/day"**
+- License: **"All rights reserved (Recommended)"**
+- Branding: **"Name Undrd (Recommended)"**
+- Model if Llama 3.3 fails a prompt: **"Llama 3.3 only"**
+- Factory clock: **"Frozen recording (Recommended)"**
+- Names: **"cf-cnc-factory → apps/factory-agent (Recommended)"**
+- Public URL: **"undrd.app subdomain"**, then hostname **"demo.undrd.app"**
+- Go-ahead: **"Yes, create and start P1"**
+
+Done: created this private repo with this file as its first commit; phase 1 (scaffold, synthetic data generator, domain code and tests) started.
