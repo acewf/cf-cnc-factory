@@ -9,6 +9,7 @@ Entries are oldest first. **Owner** entries quote the owner's prompt verbatim. *
 ## 2026-12-22 — Owner
 
 We will need to create a factory, lets call it CF CNC factory, make sure we can collect the prompts, since they mention AI-assisted coding is encouraged, but you have to submit prompt history, for context Undrd Control is a small personal startup project, in the CNC factories industry.
+
 > The Undrd repo is private, but lets make a small repo for the chat bot, and later we can merge that as an app inside the undrd monorepo, zcreate a new session under the quality-control remote sessions, so new session can have full context, when starting it should use the issue-pipeline skill to investigate needs including creating the synthetic data needed, we probably also need to create a user so they can try it out.
 
 Context: the optional assignment in Cloudflare's job application form (Senior Software Engineer, Developer Productivity):
@@ -144,3 +145,21 @@ Done: approved, merged and deployed; the redeployed site answered "Which machine
 The live answer to "Which machine needs a tool change first?" was right, but its summary said no tool was accelerating because the model asked for one row. Decide acceleration over every tool in scope, not only the rows returned, and reword the plant OEE's "Not rated" note.
 
 Done: the tool summary now decides acceleration over every tool of the machine filter, whatever `only_due` and `limit` return, and names an accelerating tool that is not among the shown rows; the plant OEE note reads "Left out of the plant OEE"; tested for limit 1, a named machine and the unchanged default summary.
+
+## 2026-12-22 — Owner
+
+> was a review done to current code, can you find any security details that need attention
+
+Done: each PR had been reviewed, but not the code as a whole for security; an independent security review of main and the live site found no data exposure or script injection, but quota-exhaustion and cost-abuse paths, a deploy token with wide reach, and several smaller items. The owner chose to fix all code findings, use a noreply commit address from now on, and add a WAF rate-limiting rule.
+
+## 2026-12-22 — Assistant → security review sub-agent (summary)
+
+Review the deployed demo and its repository as an attacker would: cost and quota abuse on the free plan, session isolation, cross-site WebSocket use, rendering of model output, prompt injection, security headers and cookie scope next to the production product, the passcode gate, secrets in the whole git history, dependencies and CI, and the deploy credential. Read-only, with a small, paced set of live requests and no chat turns that reach the model.
+
+Done: one high, two medium, six low and six informational findings.
+
+## 2026-12-22 — Assistant → implementation sub-agent, security fixes part 1 (summary)
+
+Close the abuse paths: server-issued signed session ids with a per-network daily cap, a per-network share of the daily AI budget, a WebSocket frame filter that drops unused frame types, rate-limits and size-caps frames and rebuilds chat history on the server, a cached panel snapshot, short life for empty sessions, rate limits on every API route, stripped internal SDK headers, an Origin allow-list, an atomic reminder cap and an expiring passcode cookie.
+
+Done: signed session names (`POST /api/session`, HMAC under `SESSION_SECRET`, 10 per network per day) carry a keyed hash of the client network that keys a per-client 6-of-25 share of the AI budget; a frame filter in `FactoryAgent` closes oversize frames and floods, drops the unused history and tool frames and rebuilds a chat request from stored history plus one new text message; the snapshot is cached, empty sessions are deleted after an hour and idle ones after 2 days, every `/api/*` route is rate-limited, internal SDK headers are stripped, WebSocket and POST origins are allow-listed, the reminder cap is claimed before the first await, and the passcode cookie is a signed 24-hour `__Host-` cookie; unit tests for each piece and smoke and Miniflare checks for the real flow.

@@ -1,1 +1,6 @@
 DEMO_PASSCODE=
+# Signs session names and the passcode cookie; the Worker refuses agent routes
+# without it. Any non-empty string works locally; production: openssl rand -base64 32
+SESSION_SECRET=
+# Browser origins allowed to open the agent WebSocket (local dev: any localhost port)
+ALLOWED_ORIGINS=http://localhost:*

@@ -14,10 +14,11 @@ import {
 import { getAgentByName } from "agents";
 import { describe, expect, it } from "vitest";
 import type { FactoryAgent } from "../../src/agent";
+import { mintSession } from "../../src/session-token";
 
 describe("shift report on the real Agents SDK and Workflows runtime", () => {
   it("runs the workflow, stores the report with the template narrative, and follows up", async () => {
-    const name = crypto.randomUUID();
+    const name = await mintSession("workers-secret", "aabbccddeeff");
     const agent = await getAgentByName<Env, FactoryAgent>(
       env.FactoryAgent,
       name,

@@ -4,6 +4,8 @@
 export const MAX_USER_CHARS = 1000;
 export const DAILY_CHAT_TURNS_DEFAULT = 25;
 export const SESSION_TURN_LIMIT_DEFAULT = 20;
+export const CLIENT_DAILY_TURNS_DEFAULT = 6;
+export const SESSIONS_PER_DAY_DEFAULT = 10;
 export const FOLLOW_UP_DELAY_DEFAULT_S = 120;
 
 /** Most characters (text plus kept tool results) the model is sent. */
@@ -14,6 +16,8 @@ const MAX_TOOL_PART_CHARS = 3000;
 export const BUDGET_TEXT =
   "The demo's AI allowance for today is used up (it runs on Cloudflare's free plan). It resets at 00:00 UTC.";
 export const QUOTA_TEXT = BUDGET_TEXT;
+export const CLIENT_BUDGET_TEXT =
+  "You have used your share of today's AI allowance for this demo. It resets at 00:00 UTC.";
 export const TOO_LONG_TEXT = `That message is over ${MAX_USER_CHARS} characters. Please shorten it.`;
 export const SESSION_LIMIT_TEXT =
   "This demo session has reached its message limit. Use Reset demo to start a new one.";
@@ -37,7 +41,8 @@ export type GuardResult =
         | "context_too_large"
         | "session_limit"
         | "rate_limited"
-        | "budget";
+        | "budget"
+        | "client_budget";
       reply: string;
     };
 
@@ -53,7 +58,7 @@ export interface GuardInput {
   /** true when CHAT_RATE allows the turn (fail open upstream) */
   rateAllowed: () => Promise<boolean>;
   /** DemoBudget.take(); called last so a refused turn never spends allowance */
-  takeBudget: () => Promise<{ ok: boolean }>;
+  takeBudget: () => Promise<{ ok: boolean; reason?: "global" | "client" }>;
 }
 
 export async function guardTurn(input: GuardInput): Promise<GuardResult> {
@@ -69,8 +74,11 @@ export async function guardTurn(input: GuardInput): Promise<GuardResult> {
   if (!(await input.rateAllowed())) {
     return { ok: false, reason: "rate_limited", reply: RATE_TEXT };
   }
-  if (!(await input.takeBudget()).ok) {
-    return { ok: false, reason: "budget", reply: BUDGET_TEXT };
+  const budget = await input.takeBudget();
+  if (!budget.ok) {
+    return budget.reason === "client"
+      ? { ok: false, reason: "client_budget", reply: CLIENT_BUDGET_TEXT }
+      : { ok: false, reason: "budget", reply: BUDGET_TEXT };
   }
   return { ok: true };
 }
