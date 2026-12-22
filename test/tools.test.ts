@@ -616,3 +616,25 @@ describe("summaries of one machine's result name the machine", () => {
     );
   });
 });
+
+describe("summarizeOee with no figure", () => {
+  it("a machine with no ideal cycle is a full sentence naming scope and reason", async () => {
+    const tools = buildTools(makeHost(), "Mill-turn 1 now");
+    const out = await run(tools, "get_oee", {
+      period: "current_shift",
+      device_id: "cnc-05",
+    });
+    expect(out.summary).toBe(
+      "Mill-turn 1 (cnc-05), Late shift, Wed 16 Dec: no OEE figure yet (no ideal cycle time).",
+    );
+  });
+  it("the fleet summary lists the machine it could not rate", async () => {
+    const out = await run(buildTools(makeHost()), "get_oee", {
+      period: "current_shift",
+    });
+    expect(out.summary).toContain(
+      "Not rated: Mill-turn 1 (cnc-05) (no ideal cycle time).",
+    );
+    expect(out.summary).toContain("plant OEE");
+  });
+});

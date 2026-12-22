@@ -23,34 +23,53 @@ const plural = (n: number, one: string, many = `${one}s`) =>
 
 const who = (name: string, id: string) => `${name} (${id})`;
 
+const OEE_REASONS: Record<string, string> = {
+  ideal_cycle_missing: "no ideal cycle time",
+  no_planned_time: "no planned time",
+  no_parts_counter: "no parts counter",
+  no_data: "no data",
+};
+const reasonText = (r: string) => OEE_REASONS[r] ?? r.replace(/_/g, " ");
+
 /** `scope` is the applied machine ("Mill 1 (cnc-03)"), when the result is one
  *  machine's and not the plant's. */
 export function summarizeOee(o: Out, scope?: string): string {
   const devices: Out[] = o.devices ?? [];
-  const parts: string[] = [];
+  const excluded: Out[] = o.excluded ?? [];
   const f = o.plant;
-  if (f) {
-    parts.push(
-      `${scope ? `${scope}, ` : ""}${o.period}: ${scope ? "" : "plant "}OEE ${f.oee_pct} against the ${o.target_pct} target${o.below_target ? " (below target)" : ""}; availability ${f.availability_pct}, performance ${f.performance_pct}, quality ${f.quality.assumed ? "100% assumed (no inspection camera linked)" : "measured"}.`,
-    );
-  } else if (devices.length) {
-    parts.push(`${o.period}:`);
+  const head = `${scope ? `${scope}, ` : ""}${o.period}`;
+  if (!f || f.oee === null || f.oee === undefined) {
+    const why = excluded[0]
+      ? reasonText(excluded[0].reason)
+      : devices[0]?.flags?.length
+        ? reasonText(
+            ["no_planned_time", "no_parts_counter", "ideal_cycle_missing"].find(
+              (r) => devices[0].flags.includes(r),
+            ) ?? "no_data",
+          )
+        : "no data";
+    return fit([
+      `${scope ?? "Plant"}, ${o.period}: no OEE figure yet (${why}).`,
+    ]);
   }
+  const parts = [
+    `${head}: ${scope ? "" : "plant "}OEE ${f.oee_pct} against the ${o.target_pct} target${o.below_target ? " (below target)" : ""}; availability ${f.availability_pct}, performance ${f.performance_pct}, quality ${f.quality.assumed ? "100% assumed (no inspection camera linked)" : "measured"}.`,
+  ];
   const ranked = devices
     .filter((d) => d.oee !== null)
     .sort((a, b) => a.oee - b.oee);
-  if (scope) {
-    // one machine: its own figures above, no ranking
-  } else if (ranked.length === 1 && !f) {
-    const d = ranked[0];
-    parts.push(
-      `${who(d.name, d.device_id)} OEE ${d.oee_pct} (availability ${d.availability_pct}, performance ${d.performance_pct}).`,
-    );
-  } else if (ranked.length > 1) {
+  if (!scope && ranked.length > 1) {
     const d = ranked[0];
     parts.push(`Lowest: ${who(d.name, d.device_id)} at ${d.oee_pct}.`);
   }
-  return fit(parts.length ? parts : [`${o.period}: no OEE figures.`]);
+  if (!scope && excluded.length) {
+    const names = excluded.map((e) => {
+      const d = devices.find((x) => x.device_id === e.device_id);
+      return `${d ? who(d.name, d.device_id) : e.device_id} (${reasonText(e.reason)})`;
+    });
+    parts.push(`Not rated: ${names.join(", ")}.`);
+  }
+  return fit(parts);
 }
 
 export function summarizeLosses(o: Out, scope?: string): string {

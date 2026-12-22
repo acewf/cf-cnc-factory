@@ -45,8 +45,18 @@ export function guardDevice(
   return { device_id: undefined, ignored: requested };
 }
 
-const FOLLOW_UP =
-  /^\s*(and|also)\b|^\s*(what|how) about\b|\b(it|its|that machine|this machine|the same machine|there)\b/i;
+const STARTS_FOLLOW_UP = /^\s*(and|also)\b|^\s*(what|how) about\b/i;
+const NAMES_SAME_MACHINE = /\b(that|this|the same) machine\b/i;
+const REFERENCE_WORD = /\b(it|its|there)\b/i;
+
+/** A follow-up starts with and/also/what about/how about, or says "that
+ *  machine", or is short (4 words at most) with a reference word ("Explain
+ *  it", "Show stops there"); a long fresh question with "it" in it is not. */
+function isFollowUp(text: string): boolean {
+  if (STARTS_FOLLOW_UP.test(text) || NAMES_SAME_MACHINE.test(text)) return true;
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length <= 4 && REFERENCE_WORD.test(text);
+}
 
 /** The text a machine may be named in: the current message, plus the previous
  *  one only when the current names no machine and reads as a follow-up ("And
@@ -57,5 +67,5 @@ export function deviceContext(
   devices: readonly { id: string; name: string }[],
 ): string {
   if (devices.some((d) => mentionsDevice(current, d))) return current;
-  return FOLLOW_UP.test(current) ? `${previous}\n${current}` : current;
+  return isFollowUp(current) ? `${previous}\n${current}` : current;
 }

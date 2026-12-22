@@ -5,6 +5,7 @@ import {
   guardDevice,
   mentionsDevice,
 } from "../src/device-filter";
+import { EXAMPLE_PROMPTS } from "../src/client/examplePrompts";
 import { previousUserText } from "../src/guards";
 
 const dev = (id: string) => FACTORY.devices.find((d) => d.id === id)!;
@@ -77,25 +78,32 @@ describe("the previous user message keeps the machine", () => {
 
 describe("deviceContext", () => {
   const ds = FACTORY.devices;
+  const prev = "Remember: Lathe 2 is waiting for CNMG inserts until Friday.";
+  const inherits = (cur: string, p = prev) =>
+    guardDevice("cnc-02", deviceContext(p, cur, ds), ds).device_id === "cnc-02";
   it("a follow-up inherits the previous machine", () => {
     for (const cur of [
       "And its OEE?",
-      "What about the stops there?",
-      "how about that machine",
+      "what about the losses?",
+      "Explain it",
+      "Show stops there",
+      "Is that machine on target?",
+      "How about the same machine yesterday",
       "Also show the readings",
-      "Is it worn?",
-    ]) {
-      const ctx = deviceContext("Which tool is due on Lathe 2?", cur, ds);
-      expect(guardDevice("cnc-02", ctx, ds).device_id, cur).toBe("cnc-02");
-    }
+    ])
+      expect(inherits(cur), cur).toBe(true);
   });
-  it("a fresh fleet question does not (prompt 8 then prompt 5)", () => {
-    const ctx = deviceContext(
-      "Remember: Lathe 2 is waiting for CNMG inserts until Friday.",
-      "Is any tool wearing faster than usual?",
-      ds,
-    );
-    expect(guardDevice("cnc-02", ctx, ds).device_id).toBeUndefined();
+  it("none of the eight example prompts inherits a machine from before", () => {
+    // prompt 8 names Lathe 2 itself, so it is the only one that has it
+    for (const cur of EXAMPLE_PROMPTS)
+      expect(inherits(cur), cur).toBe(cur === prev);
+  });
+  it("other fresh fleet questions do not inherit", () => {
+    for (const cur of [
+      "Is there any tool wearing faster than usual?",
+      "What's the plant OEE? Is it on target?",
+    ])
+      expect(inherits(cur), cur).toBe(false);
   });
   it("a message that names a machine uses only itself", () => {
     expect(deviceContext("Lathe 2?", "And Mill 1?", ds)).toBe("And Mill 1?");
