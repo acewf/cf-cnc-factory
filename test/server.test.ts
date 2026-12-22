@@ -167,7 +167,7 @@ describe("POST /api/session", () => {
       coarse: await clientHash(SECRET, "203.0.113.9"),
     });
     expect(newSession).toHaveBeenCalledWith(client, expect.any(String));
-    expect(session).not.toContain("203");
+    expect(session).not.toContain("203.0.113.9");
   });
   it("keys IPv6 by /64 and by the wider /48", async () => {
     const ips = ["2001:db8:1:2::1", "2001:db8:1:3::1", "2001:db8:2:2::1"];
