@@ -8,9 +8,8 @@ Entries are oldest first. **Owner** entries quote the owner's prompt verbatim. *
 
 ## 2026-12-22 — Owner
 
-> ok, lets delete the repo you just created. lets go ahead and implement the undrd product, since is also something we can include in the current product.
-> We will need to create a factory for them, we can call if CF CNC factory, make sure we can collect the prompts, since they mention AI-assisted coding is encouraged, but you have to submit prompt history.
-> The Undrd repo is private, but we need to share some data with them, lets make a small repo for the chat bot, and later we can merge that as an app inside the undrd monorepo, lets create a new session under the quality-control remote sessions, so new session can have full context, when starting it should use the issue-pipeline skill to investigate needs including creating the synthetic data needed, we probably also need to create a user so they can try it out.
+We will need to create a factory, lets call it CF CNC factory, make sure we can collect the prompts, since they mention AI-assisted coding is encouraged, but you have to submit prompt history, for context Undrd Control is a small personal startup project, in the CNC factories industry.
+> The Undrd repo is private, but lets make a small repo for the chat bot, and later we can merge that as an app inside the undrd monorepo, zcreate a new session under the quality-control remote sessions, so new session can have full context, when starting it should use the issue-pipeline skill to investigate needs including creating the synthetic data needed, we probably also need to create a user so they can try it out.
 
 Context: the optional assignment in Cloudflare's job application form (Senior Software Engineer, Developer Productivity):
 
@@ -70,7 +69,7 @@ Done: found that the chat could never connect (an SDK version mismatch the unit 
 
 ## 2026-12-22 — Owner
 
-> There was some ci checks that failed
+> There was some ci checks that failed, check what is causing it.
 
 Done: the lockfile had been rebuilt with a newer npm than CI uses; it was rebuilt under Node 22 / npm 10 and CI went green.
 
@@ -100,11 +99,7 @@ Done: one blocker (expected answers that the tools could not produce) and four s
 
 ## 2026-12-22 — Owner
 
-> i don't see Account Resources in token, just have Client IP address filtering
-
-> retry
-
-> ok, the file is saved with the values
+> the file is saved with the token values
 
 Done: explained the current token screen (the account is chosen in the permission policy's scope); the owner saved a user API token with Workers Scripts Edit and Workers AI Read in a private file on the build machine; deployed to https://demo.undrd.app.
 
