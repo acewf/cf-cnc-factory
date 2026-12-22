@@ -123,16 +123,23 @@ export function summarizeTools(o: Out): string {
       `${i === 0 ? (due.length ? "Due first:" : "Soonest:") : "Then"} ${toolLine(t)}.`,
   );
   const fast = rows.filter((t) => t.accelerating);
-  const accel = fast.length
-    ? `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? "; no other tool is accelerating" : ""}.`
-    : "No tool is accelerating.";
-  if (!lines.length) return fit(["No tool is near its limit.", accel]);
+  // an accelerating tool already shown with "accelerating (ratio x)" is not
+  // stated twice; the full sentence is for one that is not in the shown lines
+  const accelFor = (shown: Out[]) => {
+    if (!fast.length) return "No tool is accelerating.";
+    if (fast.every((t) => shown.includes(t)))
+      return rows.length > fast.length ? "No other tool is accelerating." : "";
+    return `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? "; no other tool is accelerating" : ""}.`;
+  };
+  if (!lines.length) return fit(["No tool is near its limit.", accelFor([])]);
   // the accelerating sentence is never dropped: the last tool lines go first
   for (let n = lines.length; n >= 1; n--) {
-    const s = [...lines.slice(0, n), accel].join(" ");
+    const s = [...lines.slice(0, n), accelFor(list.slice(0, n))]
+      .filter(Boolean)
+      .join(" ");
     if (s.length <= MAX_SUMMARY_CHARS) return s;
   }
-  return fit([lines[0], accel]);
+  return fit([lines[0], accelFor(list.slice(0, 1))]);
 }
 
 const OOT = new Set(["fail", "stopped"]);

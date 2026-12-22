@@ -4,7 +4,11 @@ import { FACTORY } from "../src/data";
 import type { Classification, DeviceId } from "../src/domain/types";
 import { TOOL_GROUPS } from "../src/intent";
 import { checkClassification, withClassification } from "../src/session";
-import { summarizeLosses, summarizeMeasurements } from "../src/summaries";
+import {
+  summarizeLosses,
+  summarizeMeasurements,
+  summarizeTools,
+} from "../src/summaries";
 import { TOOL_NAMES, TOOL_SPECS } from "../src/tool-specs";
 import {
   buildTools,
@@ -350,18 +354,50 @@ describe("summaries (the README 'Try it' answers)", () => {
     expect(out.summary.length).toBeLessThanOrEqual(400);
     return out.summary as string;
   };
-  it("get_tool_status: due tools first, then the accelerating sentence", async () => {
+  it("get_tool_status: all three due tools, the acceleration said once", async () => {
     const s = await summary("get_tool_status", { only_due: true, limit: 3 });
     expect(s.startsWith("Due first: Lathe 2 (cnc-02) T03")).toBe(true);
     expect(s).toContain("108 parts left (105 at the low end)");
     expect(s).toContain("about 5.2 h, Wed 16 Dec 20:40");
     expect(s).toContain("Then Mill 1 (cnc-03) T05 — accelerating (ratio 2.9)");
     expect(s).toContain("Thu 17 Dec 06:11");
-    // the third due tool's sentence is the one dropped to fit 400 characters
-    expect(s).not.toContain("Mill 2 (cnc-04) T02");
+    expect(s).toContain(
+      "Then Mill 2 (cnc-04) T02 — part-count life, 190 parts, about 23.2 h, Fri 18 Dec 07:42.",
+    );
+    expect(s.endsWith(" No other tool is accelerating.")).toBe(true);
+    expect(s).not.toContain("Accelerating wear");
+  });
+  it("get_tool_status: an accelerating tool not among the shown ones gets its own sentence", () => {
+    const row = (
+      id: string,
+      name: string,
+      n: number,
+      due: boolean,
+      accel: boolean,
+    ) => ({
+      device_id: id,
+      device_name: name,
+      tool_number: n,
+      due,
+      accelerating: accel,
+      accel_ratio: accel ? 2.9 : null,
+      eol_binding: "wear",
+      est_parts_to_limit: 100,
+      est_parts_to_limit_min: 100,
+      eta_run_h: 5,
+      eta_local: "Wed 16 Dec 20:40",
+    });
+    const s = summarizeTools({
+      tools: [
+        row("cnc-02", "Lathe 2", 3, true, false),
+        row("cnc-03", "Mill 1", 5, false, true),
+      ],
+    });
+    expect(s).toContain("Due first: Lathe 2 (cnc-02) T03");
     expect(s).toContain(
       "Accelerating wear: Mill 1 (cnc-03) T05, ratio 2.9 (flag at 1.5 or more); no other tool is accelerating.",
     );
+    expect(s.length).toBeLessThanOrEqual(400);
   });
   it("get_tool_status: Mill 2's part-count life, and no accelerating tool", async () => {
     const s = await summary("get_tool_status", { device_id: "cnc-04" });
