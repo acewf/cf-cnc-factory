@@ -633,8 +633,45 @@ describe("summarizeOee with no figure", () => {
       period: "current_shift",
     });
     expect(out.summary).toContain(
-      "Not rated: Mill-turn 1 (cnc-05) (no ideal cycle time).",
+      "Left out of the plant OEE: Mill-turn 1 (cnc-05) (no ideal cycle time).",
     );
     expect(out.summary).toContain("plant OEE");
+  });
+});
+
+describe("tool summary: acceleration over every tool in scope", () => {
+  const fleet = () =>
+    buildTools(makeHost(), "Which machine needs a tool change first?");
+  it.each([true, false])(
+    "limit 1, only_due %s: Mill 1 T05 is still named",
+    async (only_due) => {
+      const out = await run(fleet(), "get_tool_status", { only_due, limit: 1 });
+      expect(out.tools).toHaveLength(1);
+      expect(out.summary).toContain("Due first: Lathe 2 (cnc-02) T03");
+      expect(out.summary).toContain(
+        "Accelerating wear: Mill 1 (cnc-03) T05, ratio 2.9 (flag at 1.5 or more); no other tool is accelerating.",
+      );
+      expect(out.summary).not.toContain("No tool is accelerating");
+      expect(out.summary.length).toBeLessThanOrEqual(400);
+    },
+  );
+  it("a named machine with no accelerating tool still says so", async () => {
+    const tools = buildTools(makeHost(), "Lathe 2 tools");
+    const out = await run(tools, "get_tool_status", {
+      device_id: "cnc-02",
+      limit: 1,
+    });
+    expect(out.summary).toContain(
+      "No tool on Lathe 2 (cnc-02) is accelerating.",
+    );
+  });
+  it("the default prompt-1 summary is unchanged", async () => {
+    const out = await run(fleet(), "get_tool_status", {
+      only_due: true,
+      limit: 3,
+    });
+    expect(out.summary).toBe(
+      "Due first: Lathe 2 (cnc-02) T03 — 108 parts left (105 at the low end), about 5.2 h, Wed 16 Dec 20:40. Then Mill 1 (cnc-03) T05 — accelerating (ratio 2.9), 92 parts left (91 at the low end), about 6.7 h, Thu 17 Dec 06:11. Then Mill 2 (cnc-04) T02 — part-count life, 190 parts, about 23.2 h, Fri 18 Dec 07:42. No other tool is accelerating.",
+    );
   });
 });

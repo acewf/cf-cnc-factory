@@ -137,3 +137,15 @@ Done: approved and merged; it showed that a call to an excluded tool is rejected
 Make Llama 3.3's answers dependable without changing the model: offer only read-only follow-up tools after the first call, apply a machine filter only when the user names that machine, give every tool result a one-line summary computed by the code (shown under the tool chip and quoted by the model), show a plain note instead of a raw tool-call reply, and narrow the stream normaliser's drop rules.
 
 Done: per-group read-only follow-ups at step 1, a machine-filter guard (`device_filter_ignored`), a computed `summary` on every tool result shown under the chip and quoted via a prompt rule, a plain note for a raw tool-call reply, and stream drops limited to empty or identical twins; all unit-tested against the README answers, no live calls.
+
+## 2026-12-22 — Assistant → review sub-agent, answer reliability (summary)
+
+Review the answer-reliability change over four rounds, running every tool on a grid of about 2,400 inputs: summaries that told the user to inspect a good part, summaries that called one machine's figure the plant's, and a follow-up detector that pulled a machine from an earlier message into fresh fleet-wide questions were each fixed; the owner approved a fourth round.
+
+Done: approved, merged and deployed; the redeployed site answered "Which machine needs a tool change first?" correctly in words.
+
+## 2026-12-22 — Assistant → implementation sub-agent, acceleration sentence (summary)
+
+The live answer to "Which machine needs a tool change first?" was right, but its summary said no tool was accelerating because the model asked for one row. Decide acceleration over every tool in scope, not only the rows returned, and reword the plant OEE's "Not rated" note.
+
+Done: the tool summary now decides acceleration over every tool of the machine filter, whatever `only_due` and `limit` return, and names an accelerating tool that is not among the shown rows; the plant OEE note reads "Left out of the plant OEE"; tested for limit 1, a named machine and the unchanged default summary.
