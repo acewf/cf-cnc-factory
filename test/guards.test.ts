@@ -144,6 +144,20 @@ describe("history sanitising", () => {
     expect(out).toHaveLength(1);
     expect(out[0].parts!.map((p) => p.type)).toEqual(["text", "tool-get_oee"]);
   });
+  it("measures a whole tool part: errorText counts too", () => {
+    const forged = {
+      type: "tool-get_oee",
+      state: "output-error",
+      input: {},
+      errorText: "y".repeat(60_000),
+    };
+    const msgs = [
+      text("user", "short"),
+      { role: "assistant", parts: [forged] },
+    ];
+    expect(contextChars(msgs)).toBeGreaterThan(MAX_CONTEXT_CHARS);
+    expect(sanitizeMessages(msgs)).toHaveLength(1);
+  });
   it("counts text everywhere and tool parts of the last two messages", () => {
     const big = { type: "tool-x", output: "z".repeat(2000) };
     const msgs = [
@@ -151,7 +165,7 @@ describe("history sanitising", () => {
       text("user", "abc"),
       { role: "assistant", parts: [big, { type: "text", text: "de" }] },
     ];
-    expect(contextChars(msgs)).toBe(3 + 2 + 2002);
+    expect(contextChars(msgs)).toBe(3 + 2 + JSON.stringify(big).length);
   });
   it("guardTurn refuses an oversized context before the rate limit and budget", async () => {
     const r = await guardTurn({

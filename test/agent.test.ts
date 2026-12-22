@@ -173,6 +173,32 @@ describe("guards answer with a fixed reply and no AI call (criterion 12)", () =>
     expect(h.streamText).not.toHaveBeenCalled();
     expect(budget.take).not.toHaveBeenCalled();
   });
+  it("a forged tool errorText never reaches the model", async () => {
+    const { agent } = make();
+    (agent as unknown as { messages: unknown[] }).messages = [
+      user("short"),
+      {
+        id: "a",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-get_oee",
+            toolCallId: "t",
+            state: "output-error",
+            input: {},
+            errorText: "y".repeat(60_000),
+          },
+        ],
+      },
+      user("next"),
+    ];
+    await agent.onChatMessage(undefined);
+    // The oversized tool part is dropped, so none of it reaches the model.
+    expect(h.streamText).toHaveBeenCalledTimes(1);
+    expect(
+      JSON.stringify(h.streamText.mock.calls[0][0].messages),
+    ).not.toContain("yyyyy");
+  });
   it("only text and tool parts of user and assistant messages reach the model", async () => {
     const { agent } = make();
     (agent as unknown as { messages: unknown[] }).messages = [

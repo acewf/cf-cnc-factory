@@ -185,8 +185,7 @@ export function sanitizeMessages<T extends AnyMessage>(
     const parts = (m.parts ?? []).filter(
       (p) =>
         p.type === "text" ||
-        (isToolPart(p) &&
-          jsonLength(p.input) + jsonLength(p.output) <= MAX_TOOL_PART_CHARS),
+        (isToolPart(p) && jsonLength(p) <= MAX_TOOL_PART_CHARS),
     );
     if (parts.length) out.push({ ...m, parts });
   }
@@ -201,8 +200,7 @@ export function contextChars(messages: readonly AnyMessage[]): number {
     const recent = i >= messages.length - 2;
     for (const p of m.parts ?? []) {
       if (p.type === "text") n += (p.text ?? "").length;
-      else if (recent && isToolPart(p))
-        n += jsonLength(p.input) + jsonLength(p.output);
+      else if (recent && isToolPart(p)) n += jsonLength(p);
     }
   });
   return n;
