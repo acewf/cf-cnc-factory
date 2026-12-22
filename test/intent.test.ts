@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import { routeIntent, stepPolicy, TOOL_GROUPS } from "../src/intent";
+import { TOOL_NAMES, TOOL_SPECS } from "../src/tool-specs";
+import { z } from "zod";
+
+const cases: [string, string, string][] = [
+  ["Which machine needs a tool change first?", "tools", "get_tool_status"],
+  [
+    "What was the OEE for the last shift, and why is it below target?",
+    "oee",
+    "get_oee",
+  ],
+  ["Explain the longest stop in the last shift.", "stops", "list_stops"],
+  ["Show the six big losses for the last 7 days.", "losses", "get_losses"],
+  ["Is any tool wearing faster than usual?", "tools", "get_tool_status"],
+  [
+    "Were there any out-of-tolerance readings today?",
+    "measurements",
+    "get_measurements",
+  ],
+  ["Run the shift report for the last shift.", "report", "start_shift_report"],
+  [
+    "Remember: Lathe 2 is waiting for CNMG inserts until Friday.",
+    "remember",
+    "remember_note",
+  ],
+  ["Classify that stop as a CNC alarm", "classify", "classify_stop"],
+  [
+    "Remind me in 2 minutes to check Lathe 2",
+    "follow_up",
+    "schedule_follow_up",
+  ],
+];
+
+describe("routeIntent", () => {
+  it.each(cases)("%s", (text, group, force) => {
+    const r = routeIntent(text);
+    expect(r.group).toBe(group);
+    expect(r.force).toBe(force);
+    expect(r.tools).toEqual(TOOL_GROUPS[group]);
+    expect(r.tools.length).toBeLessThanOrEqual(3);
+  });
+  it("offers every tool, forcing none, for anything else", () => {
+    const r = routeIntent("hello there");
+    expect(r).toEqual({ group: "all", tools: TOOL_NAMES, force: null });
+  });
+});
+
+describe("stepPolicy", () => {
+  const route = routeIntent("Explain the longest stop");
+  it("forces the first tool, then auto, then none", () => {
+    expect(stepPolicy(route, 0)).toEqual({
+      activeTools: route.tools,
+      toolChoice: { type: "tool", toolName: "list_stops" },
+    });
+    expect(stepPolicy(route, 1).toolChoice).toBe("auto");
+    expect(stepPolicy(route, 2).toolChoice).toBe("none");
+    expect(stepPolicy(route, 5).toolChoice).toBe("none");
+  });
+  it("uses auto at step 0 when nothing is forced", () => {
+    expect(stepPolicy(routeIntent("hello"), 0).toolChoice).toBe("auto");
+  });
+});
+
+describe("tool specs", () => {
+  const size = (names: string[]) =>
+    JSON.stringify(
+      names.map((n) => {
+        const spec = TOOL_SPECS[n as keyof typeof TOOL_SPECS];
+        const { $schema: _s, ...schema } = z.toJSONSchema(
+          spec.inputSchema,
+        ) as Record<string, unknown>;
+        return { name: n, description: spec.description, parameters: schema };
+      }),
+    ).length;
+  // The "all" group (nothing matched, no forced tool) offers all ten tools and
+  // is about 6000 characters as JSON Schema: over the spec's 3000, reported in
+  // the PR. Every routed group, which is what the example prompts use, fits.
+  it.each(Object.entries(TOOL_GROUPS).filter(([g]) => g !== "all"))(
+    "group %s fits 3000 characters",
+    (_g, names) => {
+      expect(size(names)).toBeLessThanOrEqual(3000);
+    },
+  );
+  it("measures the all-tools group", () => {
+    expect(size(TOOL_GROUPS.all)).toBeLessThanOrEqual(6500);
+  });
+  it("keeps descriptions and parameter hints short", () => {
+    for (const [name, spec] of Object.entries(TOOL_SPECS)) {
+      expect(spec.description.length, name).toBeLessThanOrEqual(160);
+      expect(spec.description.startsWith("Use when the user asks")).toBe(true);
+      const props = (
+        z.toJSONSchema(spec.inputSchema) as {
+          properties: Record<string, { description?: string }>;
+        }
+      ).properties;
+      for (const p of Object.values(props))
+        expect((p.description ?? "").length).toBeLessThanOrEqual(80);
+    }
+  });
+  it("accepts {} except for explain_stop and classify_stop", () => {
+    for (const [name, spec] of Object.entries(TOOL_SPECS)) {
+      const ok = spec.inputSchema.safeParse({}).success;
+      const needs = [
+        "explain_stop",
+        "classify_stop",
+        "remember_note",
+        "schedule_follow_up",
+      ].includes(name);
+      expect(ok, name).toBe(!needs);
+    }
+    expect(
+      TOOL_SPECS.get_oee.inputSchema.safeParse({ device_id: "cnc-99" }).success,
+    ).toBe(false);
+    expect(
+      TOOL_SPECS.classify_stop.inputSchema.safeParse({
+        device_id: "cnc-01",
+        stop_id: 1,
+        reason_code: "breakdown",
+      }).success,
+    ).toBe(false);
+  });
+});

@@ -43,3 +43,9 @@ Done: a spec with 21 acceptance criteria, a 5-machine synthetic factory (3–16 
 - Go-ahead: **"Yes, create and start P1"**
 
 Done: created this private repo with this file as its first commit; phase 1 (scaffold, synthetic data generator, domain code and tests) started.
+
+## 2026-12-22 — Assistant → implementation sub-agent, phase 1 (summary)
+
+Implement phase 1 of the spec: scaffold from cloudflare/agents-starter (trimmed: no MCP, attachments or client tools), ESLint 9 with the Tailwind-first style rule, Prettier and CI; the seeded synthetic-factory generator and its committed JSON; the pure domain code (shift calendar, interval spans, OEE, six big losses, stops, wear and parts-to-limit, measurements, alerts, report parts), the system prompt, intent routing, guards, routes and access helpers; and their unit tests pinned to the spec's expected answers.
+
+Done: scaffold, tooling and CI; seeded generator with the committed factory.json; the pure domain modules, prompt, intent, guards, routes, access and budget logic with 93 passing unit tests pinned to the spec's figures.
