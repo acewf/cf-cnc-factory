@@ -1,6 +1,5 @@
 import "./styles.css";
 import { createRoot } from "react-dom/client";
+import { App } from "./App";
 
-createRoot(document.getElementById("root")!).render(
-  <main className="p-6 text-text-primary">Undrd Control · CF CNC Factory</main>,
-);
+createRoot(document.getElementById("root")!).render(<App />);
