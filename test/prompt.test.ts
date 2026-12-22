@@ -35,3 +35,19 @@ describe("system prompt", () => {
     expect(p).toContain("Rules:");
   });
 });
+
+describe("summary rule", () => {
+  it("tells the model to quote the summary", async () => {
+    const { systemPrompt } = await import("../src/prompt");
+    const { FACTORY, FACTORY_NOW } = await import("../src/data");
+    const p = systemPrompt({
+      factory: FACTORY,
+      overlay: [],
+      notes: [],
+      now: FACTORY_NOW,
+    });
+    expect(p).toContain("`summary`");
+    expect(p).toContain("Never write JSON or a tool call");
+    expect(p.length).toBeLessThanOrEqual(2500);
+  });
+});

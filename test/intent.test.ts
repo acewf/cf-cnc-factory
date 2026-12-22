@@ -42,7 +42,28 @@ describe("routeIntent", () => {
   });
   it("offers every tool, forcing none, for anything else", () => {
     const r = routeIntent("hello there");
-    expect(r).toEqual({ group: "all", tools: TOOL_NAMES, force: null });
+    expect(r).toMatchObject({ group: "all", tools: TOOL_NAMES, force: null });
+  });
+  it("follow-ups are read-only tools inside the group's own tools", () => {
+    const writes = [
+      "classify_stop",
+      "remember_note",
+      "schedule_follow_up",
+      "start_shift_report",
+    ];
+    for (const [text] of cases) {
+      const r = routeIntent(text);
+      for (const t of r.followUps) {
+        expect(writes, `${r.group}: ${t}`).not.toContain(t);
+        expect(r.tools).toContain(t);
+      }
+    }
+    const all = routeIntent("hello");
+    for (const t of all.followUps) expect(writes).not.toContain(t);
+    expect(routeIntent("Explain the longest stop").followUps).toEqual([
+      "explain_stop",
+    ]);
+    expect(routeIntent("Which tool is worn?").followUps).toEqual([]);
   });
 });
 
@@ -53,8 +74,8 @@ describe("stepPolicy", () => {
       activeTools: route.tools,
       toolChoice: { type: "tool", toolName: "list_stops" },
     });
-    expect(stepPolicy(route, 1)).toEqual({
-      activeTools: route.tools,
+    expect(stepPolicy(route, 1, ["list_stops"])).toEqual({
+      activeTools: ["explain_stop"],
       toolChoice: "auto",
     });
     expect(stepPolicy(route, 2)).toEqual({
@@ -66,11 +87,15 @@ describe("stepPolicy", () => {
       toolChoice: "none",
     });
   });
-  it("step 1 offers only the routed tools not yet called", () => {
+  it("step 1 offers only the read-only follow-ups not yet called", () => {
     const route = routeIntent("Explain the longest stop in the last shift.");
     expect(stepPolicy(route, 1, ["list_stops"])).toEqual({
-      activeTools: ["explain_stop", "classify_stop"],
+      activeTools: ["explain_stop"],
       toolChoice: "auto",
+    });
+    expect(stepPolicy(route, 1, ["list_stops", "explain_stop"])).toEqual({
+      activeTools: [],
+      toolChoice: "none",
     });
   });
   it("step 1 sends no tools once every routed tool was called", () => {
@@ -89,7 +114,7 @@ describe("stepPolicy", () => {
     const route = routeIntent("hello");
     expect(stepPolicy(route, 0).activeTools).toHaveLength(10);
     const s1 = stepPolicy(route, 1, ["get_oee"]);
-    expect(s1.activeTools).toHaveLength(9);
+    expect(s1.activeTools).toHaveLength(5);
     expect(s1.activeTools).not.toContain("get_oee");
     expect(stepPolicy(route, 2)).toEqual({
       activeTools: [],

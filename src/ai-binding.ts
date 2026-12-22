@@ -4,11 +4,31 @@
 // arguments double. This wraps the AI binding and drops the legacy copies from
 // every streamed event that carries `choices`, before the provider sees it.
 
-/** Drop the legacy duplicates of one parsed SSE chunk, each only where its
- *  OpenAI-style twin is there: `response` when `choices[0].delta.content` is a
- *  string, top-level `tool_calls` when `choices[0].delta.tool_calls` is present
- *  or the top-level array is empty. A legacy-only chunk loses nothing; a chunk
- *  without a `choices` array is returned unchanged. */
+/** The function name and arguments of a tool-call fragment in either shape
+ *  (legacy `{name, arguments}` or OpenAI-style `{function: {name, arguments}}`). */
+function callKey(c: unknown): string {
+  const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+  const f = (
+    o.function && typeof o.function === "object" ? o.function : o
+  ) as Record<string, unknown>;
+  let args = f.arguments ?? null;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      // partial JSON fragment: compared as the text it is
+    }
+  }
+  return JSON.stringify([f.name ?? null, args]);
+}
+
+/** Drop the legacy duplicates of one parsed SSE chunk, each only when it is
+ *  empty or provably the same as its OpenAI-style twin: `response` when it is
+ *  "" or equals `choices[0].delta.content`; top-level `tool_calls` when it is
+ *  empty or carries the same names and arguments, in order, as
+ *  `choices[0].delta.tool_calls`. Anything else (a legacy-only chunk, or a
+ *  twin that differs) is kept, so nothing is lost. A chunk without a `choices`
+ *  array is returned unchanged. */
 export function normalizeSseEvent(json: unknown): unknown {
   if (!json || typeof json !== "object" || Array.isArray(json)) return json;
   const chunk = json as Record<string, unknown>;
@@ -22,10 +42,17 @@ export function normalizeSseEvent(json: unknown): unknown {
     delta && typeof delta === "object"
       ? (delta as Record<string, unknown>)
       : {};
-  const dropResponse = typeof d.content === "string";
+  const dropResponse =
+    typeof chunk.response === "string" &&
+    (chunk.response === "" || chunk.response === d.content);
+  const top = chunk.tool_calls;
+  const twin = d.tool_calls;
   const dropToolCalls =
-    d.tool_calls != null ||
-    (Array.isArray(chunk.tool_calls) && chunk.tool_calls.length === 0);
+    Array.isArray(top) &&
+    (top.length === 0 ||
+      (Array.isArray(twin) &&
+        twin.length === top.length &&
+        twin.every((t, i) => callKey(t) === callKey(top[i]))));
   if (!dropResponse && !dropToolCalls) return json;
   const out = { ...chunk };
   if (dropResponse) delete out.response;

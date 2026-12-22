@@ -9,7 +9,11 @@ import { minutes, pct, round } from "./domain/format";
 import { factoryLosses } from "./domain/losses";
 import { factoryOee } from "./domain/oee";
 import { explainStop, listStops } from "./domain/stops";
-import { measurements } from "./domain/measurements";
+import {
+  MAX_READINGS,
+  measurements,
+  type Reading,
+} from "./domain/measurements";
 import { toolStatus } from "./domain/wear";
 import type {
   DeviceId,
@@ -18,6 +22,16 @@ import type {
   Period,
   StopView,
 } from "./domain/types";
+import { guardDevice } from "./device-filter";
+import {
+  summarizeExplain,
+  summarizeLosses,
+  summarizeMeasurements,
+  summarizeOee,
+  summarizeStops,
+  summarizeTools,
+  summarizeWrite,
+} from "./summaries";
 import { TOOL_SPECS } from "./tool-specs";
 
 export { TOOL_GROUPS } from "./intent";
@@ -72,15 +86,33 @@ function periodOf(input: { period?: Period | string; date?: string }): Period {
     : ((input.period ?? "previous_shift") as Period);
 }
 
-async function guarded<T>(
+/** Run a read tool: its result gets a `summary` (written by src/summaries.ts)
+ *  and, when a machine filter was dropped, `device_filter_ignored`. */
+async function guarded<T extends object>(
   run: () => T | Promise<T>,
-): Promise<T | { error: string; message: string }> {
+  summarize?: (out: T) => string | null,
+  ignored?: string,
+): Promise<object> {
   try {
-    return clip(await run()) as T;
+    const out = await run();
+    const summary = "error" in out ? null : summarize?.(out);
+    return clip({
+      ...(summary ? { summary } : {}),
+      ...(ignored ? { device_filter_ignored: ignored } : {}),
+      ...out,
+    });
   } catch (e) {
     if (e instanceof PeriodError) return { error: e.code, message: e.message };
     throw e;
   }
+}
+
+function withWriteSummary(name: string, out: unknown, input: object) {
+  const failed = !!out && typeof out === "object" && "ok" in out && !out.ok;
+  const summary = failed ? null : summarizeWrite(name, out, input);
+  return clip(
+    summary && out && typeof out === "object" ? { summary, ...out } : out,
+  );
 }
 
 const r3 = (x: number | null) => (x === null ? null : round(x, 3));
@@ -136,91 +168,113 @@ function stopRow(s: StopView) {
   };
 }
 
-export function buildTools(host: ToolHost) {
+/** `lastUserText` is the user's last message: an optional `device_id` is used
+ *  only when it names that machine (undefined = no chat, applied as given). */
+export function buildTools(host: ToolHost, lastUserText?: string) {
+  const dev = (input: { device_id?: DeviceId }) =>
+    guardDevice(input.device_id, lastUserText, FACTORY.devices);
+  /** "Mill 1 (cnc-03)" for the machine the tool was narrowed to, else undefined */
+  const scopeOf = (input: { device_id?: DeviceId }) => {
+    const id = dev(input).device_id;
+    const d = FACTORY.devices.find((x) => x.id === id);
+    return d ? `${d.name} (${d.id})` : undefined;
+  };
   const tools = {
     get_oee: tool({
       ...TOOL_SPECS.get_oee,
       execute: (input) =>
-        guarded(() => {
-          const r = factoryOee(
-            FACTORY,
-            host.overlay(),
-            periodOf(input),
-            input.device_id,
-          );
-          return {
-            period: r.period.label,
-            shift_key: r.shift_key ?? null,
-            pre_event_stream: r.period.pre_event_stream ?? false,
-            plant: r.plant ? figuresView(r.plant) : null,
-            target: r.target,
-            target_pct: pct(r.target),
-            below_target: r.below_target,
-            devices: r.devices.map((d) => ({
-              device_id: d.device_id,
-              name: d.name,
-              ...rates(d.figures),
-              performance_coverage: r3(d.figures.performance_coverage),
-              flags: d.figures.flags,
-            })),
-            excluded: r.excluded,
-          };
-        }),
+        guarded(
+          () => {
+            const r = factoryOee(
+              FACTORY,
+              host.overlay(),
+              periodOf(input),
+              dev(input).device_id,
+            );
+            return {
+              period: r.period.label,
+              shift_key: r.shift_key ?? null,
+              pre_event_stream: r.period.pre_event_stream ?? false,
+              plant: r.plant ? figuresView(r.plant) : null,
+              target: r.target,
+              target_pct: pct(r.target),
+              below_target: r.below_target,
+              devices: r.devices.map((d) => ({
+                device_id: d.device_id,
+                name: d.name,
+                ...rates(d.figures),
+                performance_coverage: r3(d.figures.performance_coverage),
+                flags: d.figures.flags,
+              })),
+              excluded: r.excluded,
+            };
+          },
+          (o) => summarizeOee(o, scopeOf(input)),
+          dev(input).ignored,
+        ),
     }),
 
     get_losses: tool({
       ...TOOL_SPECS.get_losses,
       execute: (input) =>
-        guarded(() => {
-          const l = factoryLosses(FACTORY, host.overlay(), periodOf(input), {
-            deviceId: input.device_id,
-          });
-          return {
-            period: l.period.label,
-            planned_s: l.planned_s,
-            excluded_s: l.excluded_s,
-            fully_productive_s: l.fully_productive_s,
-            unplanned_stops_s: l.unplanned_stops_s,
-            planned_stops_s: l.planned_stops_s,
-            unclassified_s: l.unclassified_s,
-            no_data_s: l.no_data_s,
-            small_stops_s: l.small_stops_s,
-            slow_cycles_s: l.slow_cycles_s,
-            unrated_run_s: l.unrated_run_s,
-            rejects_s: l.rejects_s,
-            pareto: l.pareto.slice(0, 6).map((p) => ({
-              code: p.code,
-              label_en: p.label_en,
-              min: minutes(p.seconds),
-              stops: p.stops,
-            })),
-          };
-        }),
+        guarded(
+          () => {
+            const l = factoryLosses(FACTORY, host.overlay(), periodOf(input), {
+              deviceId: dev(input).device_id,
+            });
+            return {
+              period: l.period.label,
+              planned_s: l.planned_s,
+              excluded_s: l.excluded_s,
+              fully_productive_s: l.fully_productive_s,
+              unplanned_stops_s: l.unplanned_stops_s,
+              planned_stops_s: l.planned_stops_s,
+              unclassified_s: l.unclassified_s,
+              no_data_s: l.no_data_s,
+              small_stops_s: l.small_stops_s,
+              slow_cycles_s: l.slow_cycles_s,
+              unrated_run_s: l.unrated_run_s,
+              rejects_s: l.rejects_s,
+              pareto: l.pareto.slice(0, 6).map((p) => ({
+                code: p.code,
+                label_en: p.label_en,
+                min: minutes(p.seconds),
+                stops: p.stops,
+              })),
+            };
+          },
+          (o) => summarizeLosses(o, scopeOf(input)),
+          dev(input).ignored,
+        ),
     }),
 
     list_stops: tool({
       ...TOOL_SPECS.list_stops,
       execute: (input) =>
-        guarded(() => {
-          const r = listStops(FACTORY, host.overlay(), periodOf(input), {
-            deviceId: input.device_id,
-            onlyUnclassified: input.only_unclassified,
-            limit: input.limit,
-          });
-          return {
-            period: r.period.label,
-            total: r.total,
-            stops: r.stops.map(stopRow),
-            no_data_spans: r.no_data_spans.slice(0, 3).map((s) => ({
-              device_id: s.device_id,
-              device_name: s.device_name,
-              start_local: s.start_local,
-              end_local: s.end_local,
-              min: minutes(s.planned_s),
-            })),
-            note: "no_data_spans are missing data, not stops.",
-          };
-        }),
+        guarded(
+          () => {
+            const r = listStops(FACTORY, host.overlay(), periodOf(input), {
+              deviceId: dev(input).device_id,
+              onlyUnclassified: input.only_unclassified,
+              limit: input.limit,
+            });
+            return {
+              period: r.period.label,
+              total: r.total,
+              stops: r.stops.map(stopRow),
+              no_data_spans: r.no_data_spans.slice(0, 3).map((s) => ({
+                device_id: s.device_id,
+                device_name: s.device_name,
+                start_local: s.start_local,
+                end_local: s.end_local,
+                min: minutes(s.planned_s),
+              })),
+              note: "no_data_spans are missing data, not stops.",
+            };
+          },
+          (o) => summarizeStops(o, scopeOf(input)),
+          dev(input).ignored,
+        ),
     }),
 
     explain_stop: tool({
@@ -243,92 +297,119 @@ export function buildTools(host: ToolHost) {
             suggested_reason_label: e.suggested_reason_label,
             followed_by_program_change: e.followed_by_program_change,
           };
-        }),
+        }, summarizeExplain),
     }),
 
     classify_stop: tool({
       ...TOOL_SPECS.classify_stop,
-      execute: async (input) => clip(host.classifyStop(input)),
+      execute: async (input) =>
+        withWriteSummary("classify_stop", host.classifyStop(input), input),
     }),
 
     get_tool_status: tool({
       ...TOOL_SPECS.get_tool_status,
       execute: (input) =>
-        guarded(() => {
-          const rows = toolStatus(FACTORY, FACTORY_NOW).filter(
-            (t) =>
-              (!input.device_id || t.device_id === input.device_id) &&
-              (!input.only_due || t.due),
-          );
-          return {
-            total: rows.length,
-            tools: rows.slice(0, input.limit).map((t) => ({
-              device_id: t.device_id,
-              device_name: t.device_name,
-              tool_number: t.tool_number,
-              description: t.description,
-              life_state: t.life_state,
-              life_pct: t.life_ratio === null ? null : pct(t.life_ratio),
-              wear: round(t.wear, 3),
-              wear_limit: t.wear_limit,
-              parts_since_change: t.parts_since_change,
-              life_parts: t.life_parts,
-              eol_binding: t.eol_binding,
-              est_parts_to_limit: t.est_parts_to_limit,
-              est_parts_to_limit_min: t.est_parts_to_limit_min,
-              eta_run_h: t.eta_run_h === null ? null : round(t.eta_run_h, 1),
-              eta_local: t.eta_local,
-              accelerating: t.accelerating,
-              accel_ratio:
-                t.accel_ratio === null ? null : round(t.accel_ratio, 1),
-              swap_soon: t.swap_soon,
-              due: t.due,
-            })),
-          };
-        }),
+        guarded(
+          () => {
+            const rows = toolStatus(FACTORY, FACTORY_NOW).filter(
+              (t) =>
+                (!dev(input).device_id ||
+                  t.device_id === dev(input).device_id) &&
+                (!input.only_due || t.due),
+            );
+            return {
+              total: rows.length,
+              tools: rows.slice(0, input.limit).map((t) => ({
+                device_id: t.device_id,
+                device_name: t.device_name,
+                tool_number: t.tool_number,
+                description: t.description,
+                life_state: t.life_state,
+                life_pct: t.life_ratio === null ? null : pct(t.life_ratio),
+                wear: round(t.wear, 3),
+                wear_limit: t.wear_limit,
+                parts_since_change: t.parts_since_change,
+                life_parts: t.life_parts,
+                eol_binding: t.eol_binding,
+                est_parts_to_limit: t.est_parts_to_limit,
+                est_parts_to_limit_min: t.est_parts_to_limit_min,
+                eta_run_h: t.eta_run_h === null ? null : round(t.eta_run_h, 1),
+                eta_local: t.eta_local,
+                accelerating: t.accelerating,
+                accel_ratio:
+                  t.accel_ratio === null ? null : round(t.accel_ratio, 1),
+                swap_soon: t.swap_soon,
+                due: t.due,
+              })),
+            };
+          },
+          (o) => summarizeTools(o, scopeOf(input)),
+          dev(input).ignored,
+        ),
     }),
 
     get_measurements: tool({
       ...TOOL_SPECS.get_measurements,
-      execute: (input) =>
-        guarded(() => {
-          const m = measurements(FACTORY, input.period, {
-            onlyOot: input.only_out_of_tolerance,
-            deviceId: input.device_id,
-          });
-          return {
-            period: m.period.label,
-            total: m.total,
-            readings: m.readings.map((x) => ({
-              device_id: x.device_id,
-              device_name: x.device_name,
-              tool: x.tool,
-              program: x.program,
-              ts_local: x.ts_local,
-              nominal: x.nominal,
-              measured: x.measured,
-              error: x.error,
-              tolerance: x.tolerance,
-              band: x.band,
-              correction: x.correction,
-            })),
-          };
-        }),
+      execute: (input) => {
+        let all: Reading[] = [];
+        return guarded(
+          () => {
+            const m = measurements(FACTORY, input.period, {
+              onlyOot: input.only_out_of_tolerance,
+              deviceId: dev(input).device_id,
+              limit: Number.MAX_SAFE_INTEGER,
+            });
+            // every reading of the period, for the summary's counts
+            all = m.readings;
+            m.readings = m.readings.slice(0, MAX_READINGS);
+            return {
+              period: m.period.label,
+              total: m.total,
+              readings: m.readings.map((x) => ({
+                device_id: x.device_id,
+                device_name: x.device_name,
+                tool: x.tool,
+                program: x.program,
+                ts_local: x.ts_local,
+                nominal: x.nominal,
+                measured: x.measured,
+                error: x.error,
+                tolerance: x.tolerance,
+                band: x.band,
+                correction: x.correction,
+              })),
+            };
+          },
+          (o) => summarizeMeasurements(o, input, all, scopeOf(input)),
+          dev(input).ignored,
+        );
+      },
     }),
 
     start_shift_report: tool({
       ...TOOL_SPECS.start_shift_report,
-      execute: async (input) => clip(await host.startShiftReport(input.shift)),
+      execute: async (input) =>
+        withWriteSummary(
+          "start_shift_report",
+          await host.startShiftReport(input.shift),
+          input,
+        ),
     }),
 
     remember_note: tool({
       ...TOOL_SPECS.remember_note,
-      execute: async (input) => clip(host.rememberNote(input)),
+      execute: async (input) =>
+        withWriteSummary("remember_note", host.rememberNote(input), input),
     }),
 
     schedule_follow_up: tool({
       ...TOOL_SPECS.schedule_follow_up,
-      execute: async (input) => clip(await host.scheduleFollowUp(input)),
+      execute: async (input) =>
+        withWriteSummary(
+          "schedule_follow_up",
+          await host.scheduleFollowUp(input),
+          input,
+        ),
     }),
   };
   return tools satisfies ToolSet;

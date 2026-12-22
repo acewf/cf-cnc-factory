@@ -125,3 +125,15 @@ Done: approved and merged; two hardening suggestions carried into the next chang
 After the stream fix, Llama 3.3 still re-called the same tool and then printed the call as JSON instead of answering. Stop offering a tool once it has been called, send no tools on the last step, tell the model to answer in words, harden the stream normaliser, and check the eight example prompts once against live Workers AI.
 
 Done: step policy offers only uncalled tools at step 1 and none at step 2 (empty tool lists are stripped before the binding), a prompt rule to answer in words, line-based and narrower stream normaliser with tests; the live check answered 7 of 8 prompts in words, with three wrong or vague figures and one JSON reply.
+
+## 2026-12-22 — Assistant → review sub-agent, step policy (summary)
+
+Review the step-policy change against the installed SDK source: what prepareStep receives and returns, whether stripping empty tool lists is safe for the provider and Workers AI, the line-based stream normaliser, and whether the change caused any of the live failures.
+
+Done: approved and merged; it showed that a call to an excluded tool is rejected rather than run, and suggested offering only read-only tools after the first call.
+
+## 2026-12-22 — Assistant → implementation sub-agent, answer reliability (summary)
+
+Make Llama 3.3's answers dependable without changing the model: offer only read-only follow-up tools after the first call, apply a machine filter only when the user names that machine, give every tool result a one-line summary computed by the code (shown under the tool chip and quoted by the model), show a plain note instead of a raw tool-call reply, and narrow the stream normaliser's drop rules.
+
+Done: per-group read-only follow-ups at step 1, a machine-filter guard (`device_filter_ignored`), a computed `summary` on every tool result shown under the chip and quoted via a prompt rule, a plain note for a raw tool-call reply, and stream drops limited to empty or identical twins; all unit-tested against the README answers, no live calls.

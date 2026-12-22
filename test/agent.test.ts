@@ -261,14 +261,22 @@ describe("the model call", () => {
     expect(o.stopWhen).toBeDefined();
     expect(o.system).toContain("Lathe 2 waits for inserts");
     expect(Object.keys(o.tools)).toHaveLength(10);
+    // the user's last message reaches the tools: cnc-02 is not named there
+    const out = await o.tools.get_tool_status.execute(
+      { device_id: "cnc-02", only_due: true, limit: 5 },
+      { toolCallId: "t", messages: [] },
+    );
+    expect(out.device_filter_ignored).toBe("cnc-02");
+    expect(typeof out.summary).toBe("string");
     expect(o.prepareStep({ stepNumber: 0, steps: [] })).toEqual({
       activeTools: ["get_tool_status", "remember_note"],
       toolChoice: { type: "tool", toolName: "get_tool_status" },
     });
     const called = [{ toolCalls: [{ toolName: "get_tool_status" }] }];
+    // no read-only follow-up in the tools group: the answer comes at step 1
     expect(o.prepareStep({ stepNumber: 1, steps: called })).toEqual({
-      activeTools: ["remember_note"],
-      toolChoice: "auto",
+      activeTools: [],
+      toolChoice: "none",
     });
     expect(o.prepareStep({ stepNumber: 2, steps: called })).toEqual({
       activeTools: [],
