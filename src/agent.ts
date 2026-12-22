@@ -427,7 +427,7 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         messages: await convertToModelMessages(recent),
         toolCalls: "before-last-2-messages",
       }),
-      tools: buildTools(this.host),
+      tools: buildTools(this.host, text),
       stopWhen: stepCountIs(3),
       maxOutputTokens: 400,
       temperature: 0,

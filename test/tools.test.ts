@@ -295,3 +295,152 @@ describe("clip", () => {
     expect(out.rows.length).toBeGreaterThan(0);
   });
 });
+
+describe("machine filter guard", () => {
+  it("ignores a device_id the user did not name and says so", async () => {
+    const tools = buildTools(
+      makeHost(),
+      "Which machine needs a tool change first?",
+    );
+    const out = await run(tools, "get_tool_status", {
+      device_id: "cnc-02",
+      only_due: true,
+    });
+    expect(out.device_filter_ignored).toBe("cnc-02");
+    expect(
+      new Set(out.tools.map((t: Json) => t.device_id)).size,
+    ).toBeGreaterThan(1);
+  });
+  it("applies it when the user names the machine", async () => {
+    const tools = buildTools(makeHost(), "Is Lathe 2 worn?");
+    const out = await run(tools, "get_tool_status", { device_id: "cnc-02" });
+    expect(out.device_filter_ignored).toBeUndefined();
+    expect(out.tools.every((t: Json) => t.device_id === "cnc-02")).toBe(true);
+  });
+  it("covers the other optional-device tools", async () => {
+    const tools = buildTools(makeHost(), "any trouble?");
+    for (const name of [
+      "get_oee",
+      "get_losses",
+      "list_stops",
+      "get_measurements",
+    ] as const) {
+      const out = await run(tools, name, { device_id: "cnc-05" });
+      expect(out.device_filter_ignored, name).toBe("cnc-05");
+    }
+    const oee = await run(tools, "get_oee", { device_id: "cnc-05" });
+    expect(oee.devices).toHaveLength(5);
+  });
+  it("leaves explain_stop's required device alone", async () => {
+    const tools = buildTools(makeHost(), "why?");
+    const out = await run(tools, "explain_stop", {
+      device_id: "cnc-03",
+      stop_id: 307,
+    });
+    expect(out.device_filter_ignored).toBeUndefined();
+    expect(out.stop.device_id).toBe("cnc-03");
+  });
+});
+
+describe("summaries (the README 'Try it' answers)", () => {
+  const summary = async (name: keyof typeof TOOL_SPECS, input: object = {}) => {
+    const out = await run(buildTools(makeHost()), name, input);
+    expect(typeof out.summary).toBe("string");
+    expect(out.summary.length).toBeLessThanOrEqual(400);
+    return out.summary as string;
+  };
+  it("get_tool_status: the due tools in order", async () => {
+    const s = await summary("get_tool_status", { only_due: true, limit: 3 });
+    expect(s).toContain("Due first: Lathe 2 (cnc-02) T03");
+    expect(s).toContain("108 parts left (105 at the low end)");
+    expect(s).toContain("about 5.2 h, Wed 16 Dec 20:40");
+    expect(s).toContain("Then Mill 1 (cnc-03) T05 — accelerating (ratio 2.9)");
+    expect(s).toContain("Thu 17 Dec 06:11");
+    expect(s).toContain("Mill 2 (cnc-04) T02 — part-count life, 190 parts");
+    expect(s).toContain("Fri 18 Dec 07:42");
+  });
+  it("get_tool_status: names the accelerating tool", async () => {
+    const s = await summary("get_tool_status", { limit: 5 });
+    expect(s).toContain(
+      "Accelerating (flag at ratio 1.5 or more): Mill 1 (cnc-03) T05 ratio 2.9",
+    );
+  });
+  it("get_oee: plant figures and the lowest machine", async () => {
+    const s = await summary("get_oee");
+    expect(s).toContain(
+      "plant OEE 77.0% against the 80.0% target (below target)",
+    );
+    expect(s).toContain(
+      "availability 91.2%, performance 84.4%, quality 100% assumed",
+    );
+    expect(s).toContain("Lowest: Mill 1 (cnc-03) at 63.8%");
+  });
+  it("list_stops: the longest stops and the no-data span", async () => {
+    const s = await summary("list_stops", { limit: 5 });
+    expect(s).toContain(
+      "Longest: Mill 1 (cnc-03) Wed 16 Dec 06:52, 52 min, alarm 2051, no reason yet (stop_id 307)",
+    );
+    expect(s).toContain("Mill-turn 1 (cnc-05)");
+    expect(s).toContain("38 min");
+    expect(s).toContain("Mill 2 (cnc-04) has 50 min of no data (not a stop)");
+  });
+  it("explain_stop: alarm, history and the suggested reason", async () => {
+    const s = await summary("explain_stop", {
+      device_id: "cnc-03",
+      stop_id: 307,
+    });
+    expect(s).toContain("Mill 1 (cnc-03)");
+    expect(s).toContain("06:52");
+    expect(s).toContain("alarm 2051");
+    expect(s).toContain("3 times");
+    expect(s).toContain("84 min in total");
+    expect(s).toContain("Suggested reason: CNC alarm");
+  });
+  it("get_losses: the Pareto with minutes", async () => {
+    const s = await summary("get_losses", { period: "last_7_days" });
+    expect(s).toContain("Unclassified 217 min (9 stops)");
+    expect(s).toContain("Tool change 182 min (14 stops)");
+    expect(s).toContain("Setup / changeover 158 min (8 stops)");
+    expect(s).toContain("Breakdown 130 min (6 stops)");
+    expect(s).toContain("No operator 103 min");
+    expect(s).toContain("Waiting for material 85 min");
+  });
+  it("get_measurements: the out-of-tolerance reading", async () => {
+    const s = await summary("get_measurements", { period: "today" });
+    expect(s).toContain("Mill-turn 1 (cnc-05) T02");
+    expect(s).toContain("14:48");
+    expect(s).toContain("error +0.026, tolerance ±0.020");
+    expect(s).toContain("corrected by -0.013");
+  });
+  it("writes: the report, the note, the reminder and the classification", async () => {
+    const host = makeHost();
+    host.startShiftReport.mockResolvedValue({
+      ok: true,
+      message: "Shift report started; its progress shows in the panel.",
+    } as never);
+    const tools = buildTools(host);
+    expect((await run(tools, "start_shift_report", {})).summary).toContain(
+      "progress shows in the panel",
+    );
+    const note = await run(tools, "remember_note", {
+      text: "Lathe 2 is waiting for CNMG inserts until Friday",
+      device_id: "cnc-02",
+    });
+    expect(note.summary).toContain("Note saved for cnc-02");
+    expect(
+      (
+        await run(tools, "schedule_follow_up", {
+          minutes: 2,
+          message: "check Lathe 2",
+        })
+      ).summary,
+    ).toContain("2 minutes");
+  });
+  it("no summary on an error result", async () => {
+    const out = await run(buildTools(makeHost()), "explain_stop", {
+      device_id: "cnc-03",
+      stop_id: 99999,
+    });
+    expect(out.summary).toBeUndefined();
+  });
+});

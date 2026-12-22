@@ -66,24 +66,50 @@ async function turn(ai: Ai) {
 }
 
 describe("normalizeSseEvent", () => {
-  it("drops response and tool_calls when their OpenAI-style twins are there", () => {
+  it("drops response and tool_calls when they equal their OpenAI-style twins", () => {
+    const delta = {
+      content: "a",
+      tool_calls: [
+        { id: "x", index: 0, function: { name: "get_oee", arguments: "{}" } },
+      ],
+    };
     expect(
       normalizeSseEvent({
-        choices: [{ delta: { content: "a", tool_calls: [{ index: 0 }] } }],
+        choices: [{ delta }],
         response: "a",
-        tool_calls: [{ name: "x" }],
+        tool_calls: [{ name: "get_oee", arguments: "{}" }],
         usage: { n: 1 },
       }),
-    ).toEqual({
-      choices: [{ delta: { content: "a", tool_calls: [{ index: 0 }] } }],
-      usage: { n: 1 },
-    });
+    ).toEqual({ choices: [{ delta }], usage: { n: 1 } });
+  });
+  it("keeps a response that differs from delta.content (content '' + response)", () => {
+    const e = { choices: [{ delta: { content: "" } }], response: "text" };
+    expect(normalizeSseEvent(e)).toBe(e);
+  });
+  it("keeps top-level tool_calls when delta.tool_calls is [] or differs", () => {
+    const calls = [{ name: "get_oee", arguments: "{}" }];
+    const e = { choices: [{ delta: { tool_calls: [] } }], tool_calls: calls };
+    expect(normalizeSseEvent(e)).toBe(e);
+    const e2 = {
+      choices: [
+        {
+          delta: {
+            tool_calls: [{ function: { name: "get_oee", arguments: "{" } }],
+          },
+        },
+      ],
+      tool_calls: calls,
+    };
+    expect(normalizeSseEvent(e2)).toBe(e2);
   });
   it("keeps a legacy-only response (no delta.content string)", () => {
     const e = { choices: [{ delta: {} }], response: "text", tool_calls: [] };
     expect(normalizeSseEvent(e)).toEqual({
       choices: [{ delta: {} }],
       response: "text",
+    });
+    expect(normalizeSseEvent({ choices: [], response: "" })).toEqual({
+      choices: [],
     });
     const e2 = { choices: [{ delta: { role: "assistant" } }], response: "t" };
     expect(normalizeSseEvent(e2)).toBe(e2);
@@ -227,7 +253,12 @@ describe("per-step requests with the step policy", () => {
         return streamOf(body + "data: [DONE]\n\n");
       },
     } as unknown as Ai;
-    const route = { group: "t", tools: ["a", "b"] as never[], force: null };
+    const route = {
+      group: "t",
+      tools: ["a", "b"] as never[],
+      followUps: ["b"] as never[],
+      force: null,
+    };
     const result = streamText({
       model: createWorkersAI({ binding: normalizeAiBinding(ai) })("m"),
       prompt: "x",

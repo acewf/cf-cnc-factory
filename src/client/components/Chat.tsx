@@ -4,6 +4,7 @@ import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { MAX_USER_CHARS } from "../../guards";
 import { ExamplePrompts } from "./ExamplePrompts";
+import { isToolCallText, TOOL_CALL_NOTE } from "../toolCallText";
 
 function Message({
   message,
@@ -27,6 +28,14 @@ function Message({
             >
               {part.text}
             </div>
+          ) : isToolCallText(part.text) ? (
+            <div
+              key={i}
+              data-testid="tool-call-note"
+              className="max-w-[95%] text-sm italic text-text-muted"
+            >
+              {TOOL_CALL_NOTE}
+            </div>
           ) : (
             <Streamdown
               key={i}
@@ -40,14 +49,23 @@ function Message({
           );
         }
         if (isToolUIPart(part)) {
+          const out = part.state === "output-available" ? part.output : null;
+          const summary =
+            out && typeof out === "object" && "summary" in out
+              ? (out as { summary: unknown }).summary
+              : null;
           return (
-            <span
-              key={i}
-              data-state={part.state}
-              className="w-fit rounded-md border border-border bg-panel2 px-2 py-0.5 font-mono text-xs text-text-secondary data-[state=output-available]:text-good data-[state=output-error]:text-bad"
-            >
-              {getToolName(part)}
-            </span>
+            <div key={i} className="flex max-w-[95%] flex-col gap-0.5">
+              <span
+                data-state={part.state}
+                className="w-fit rounded-md border border-border bg-panel2 px-2 py-0.5 font-mono text-xs text-text-secondary data-[state=output-available]:text-good data-[state=output-error]:text-bad"
+              >
+                {getToolName(part)}
+              </span>
+              {typeof summary === "string" && (
+                <span className="text-xs text-text-muted">{summary}</span>
+              )}
+            </div>
           );
         }
         return null;

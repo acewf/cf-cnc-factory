@@ -1,0 +1,176 @@
+// One deterministic summary line per tool result: the facts a good answer
+// states, with machine names and ids and the figures, so the model quotes them
+// instead of re-deriving them. Pure; each takes the tool's own output.
+
+export const MAX_SUMMARY_CHARS = 400;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Out = any;
+
+/** Join sentences, dropping whole trailing ones past the cap. */
+function fit(parts: string[]): string {
+  let s = "";
+  for (const p of parts) {
+    const next = s ? `${s} ${p}` : p;
+    if (next.length > MAX_SUMMARY_CHARS) break;
+    s = next;
+  }
+  return s || parts[0].slice(0, MAX_SUMMARY_CHARS);
+}
+
+const who = (name: string, id: string) => `${name} (${id})`;
+
+export function summarizeOee(o: Out): string {
+  const devices: Out[] = o.devices ?? [];
+  const parts: string[] = [];
+  const f = o.plant;
+  if (f) {
+    parts.push(
+      `${o.period}: plant OEE ${f.oee_pct} against the ${o.target_pct} target${o.below_target ? " (below target)" : ""}; availability ${f.availability_pct}, performance ${f.performance_pct}, quality ${f.quality.assumed ? "100% assumed (no inspection camera linked)" : "measured"}.`,
+    );
+  } else if (devices.length) {
+    parts.push(`${o.period}:`);
+  }
+  const ranked = devices
+    .filter((d) => d.oee !== null)
+    .sort((a, b) => a.oee - b.oee);
+  if (ranked.length === 1 && !f) {
+    const d = ranked[0];
+    parts.push(
+      `${who(d.name, d.device_id)} OEE ${d.oee_pct} (availability ${d.availability_pct}, performance ${d.performance_pct}).`,
+    );
+  } else if (ranked.length > 1) {
+    const d = ranked[0];
+    parts.push(`Lowest: ${who(d.name, d.device_id)} at ${d.oee_pct}.`);
+  }
+  return fit(parts.length ? parts : [`${o.period}: no OEE figures.`]);
+}
+
+export function summarizeLosses(o: Out): string {
+  const p: Out[] = o.pareto ?? [];
+  if (!p.length) return fit([`${o.period}: no losses recorded.`]);
+  const list = p
+    .map(
+      (x) =>
+        `${x.label_en} ${x.min} min${x.stops ? ` (${x.stops} stops)` : ""}`,
+    )
+    .join(", ");
+  return fit([`Largest losses, ${o.period}: ${list}.`]);
+}
+
+const stopLine = (s: Out) =>
+  `${who(s.device_name, s.device_id)} ${s.started_local}, ${s.duration_min} min${s.alarm_codes?.length ? `, alarm ${s.alarm_codes.join("/")}` : ""}, ${s.reason ?? "no reason yet"} (stop_id ${s.stop_id})`;
+
+export function summarizeStops(o: Out): string {
+  const stops: Out[] = o.stops ?? [];
+  if (!stops.length) return fit([`${o.period}: no stops match.`]);
+  const [first, ...rest] = stops;
+  const parts = [
+    `${o.total} stop${o.total === 1 ? "" : "s"}, ${o.period}. Longest: ${stopLine(first)}.`,
+  ];
+  for (const s of rest.slice(0, 2)) parts.push(`Then ${stopLine(s)}.`);
+  if (o.no_data_spans?.length) {
+    const n = o.no_data_spans[0];
+    parts.push(
+      `${who(n.device_name, n.device_id)} has ${n.min} min of no data (not a stop).`,
+    );
+  }
+  return fit(parts);
+}
+
+export function summarizeExplain(o: Out): string {
+  const s = o.stop;
+  const msg = s.alarm_messages?.[0];
+  const parts = [
+    `${who(s.device_name, s.device_id)}, ${s.started_local} to ${s.ended_local ?? "now"}, ${s.duration_min} min${s.alarm_codes?.length ? `, alarm ${s.alarm_codes.join("/")}${msg ? ` (${msg})` : ""}` : `, ${s.state}`}; ${s.reason ? `reason ${s.reason}` : "no reason yet"}.`,
+  ];
+  if (s.alarm_codes?.length) {
+    parts.push(
+      `Alarm seen ${o.occurrences_with_this_alarm} times in the data, ${o.total_min_with_this_alarm} min in total.`,
+    );
+  }
+  if (o.suggested_reason_label)
+    parts.push(`Suggested reason: ${o.suggested_reason_label}.`);
+  return fit(parts);
+}
+
+const tNo = (n: number) => `T${String(n).padStart(2, "0")}`;
+
+const toolLine = (t: Out) => {
+  const life =
+    t.eol_binding === "parts"
+      ? `part-count life, ${t.est_parts_to_limit} parts`
+      : t.est_parts_to_limit_min !== null &&
+          t.est_parts_to_limit_min !== t.est_parts_to_limit
+        ? `${t.est_parts_to_limit} parts left (${t.est_parts_to_limit_min} at the low end)`
+        : `${t.est_parts_to_limit} parts`;
+  const accel = t.accelerating ? `accelerating (ratio ${t.accel_ratio}), ` : "";
+  return `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)} — ${accel}${life}, about ${t.eta_run_h} h, ${t.eta_local}`;
+};
+
+export function summarizeTools(o: Out): string {
+  const rows: Out[] = o.tools ?? [];
+  if (!rows.length) return fit(["No tools match."]);
+  const parts: string[] = [];
+  const fast = rows.filter((t) => t.accelerating);
+  if (fast.length) {
+    parts.push(
+      `Accelerating (flag at ratio 1.5 or more): ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)} ratio ${t.accel_ratio}`).join(", ")}.`,
+    );
+  }
+  const due = rows.filter((t) => t.due && t.est_parts_to_limit !== null);
+  const list = due.length
+    ? due
+    : rows.filter((t) => t.est_parts_to_limit !== null);
+  list.slice(0, 3).forEach((t, i) => {
+    parts.push(
+      `${i === 0 ? (due.length ? "Due first:" : "Soonest:") : "Then"} ${toolLine(t)}.`,
+    );
+  });
+  return fit(parts.length ? parts : ["No tool is near its limit."]);
+}
+
+export function summarizeMeasurements(o: Out, input: Out): string {
+  const r: Out[] = o.readings ?? [];
+  if (!r.length) {
+    return fit([
+      `${o.period}: no ${input?.only_out_of_tolerance === false ? "" : "out-of-tolerance "}readings.`,
+    ]);
+  }
+  const x = r[0];
+  const sign = (n: number) => (n > 0 ? `+${n}` : `${n}`);
+  return fit([
+    `${o.period}: ${o.total} reading${o.total === 1 ? "" : "s"}. ${who(x.device_name, x.device_id)} ${tNo(x.tool)}, ${x.ts_local}: measured ${x.measured} against nominal ${x.nominal} (error ${sign(x.error)}, tolerance ±${x.tolerance.toFixed(3)}), ${x.band}, corrected by ${sign(x.correction)}; inspect the part.`,
+  ]);
+}
+
+export function summarizeWrite(
+  name: string,
+  o: Out,
+  input: Out,
+): string | null {
+  if (!o || typeof o !== "object") return null;
+  if (o.ok === false) return fit([String(o.message ?? o.error ?? "Not done.")]);
+  switch (name) {
+    case "start_shift_report":
+      return fit([
+        String(
+          o.message ?? "Shift report started; progress shows in the panel.",
+        ),
+      ]);
+    case "remember_note":
+      return fit([
+        `Note saved${input?.device_id ? ` for ${input.device_id}` : ""}: ${input?.text ?? ""}`,
+      ]);
+    case "schedule_follow_up":
+      return fit([
+        `Reminder set for ${input?.minutes} minutes from now: ${input?.message ?? ""}`,
+      ]);
+    case "classify_stop":
+      return fit([
+        `Stop ${o.stop_id} on ${o.device_id} classified as ${o.reason_label ?? o.reason} (this session only).`,
+      ]);
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { FACTORY } from "../src/data";
+import { guardDevice, mentionsDevice } from "../src/device-filter";
+
+const dev = (id: string) => FACTORY.devices.find((d) => d.id === id)!;
+
+describe("mentionsDevice", () => {
+  it.each([
+    ["How is cnc-02 doing?", "cnc-02"],
+    ["how is CNC 02 doing", "cnc-02"],
+    ["cnc02 status", "cnc-02"],
+    ["Cnc-2?", "cnc-02"],
+    ["Is Lathe 2 worn?", "cnc-02"],
+    ["lathe2 please", "cnc-02"],
+    ["Mill 1 stops", "cnc-03"],
+    ["mill-turn 1 readings", "cnc-05"],
+  ])("%s names %s", (text, id) => {
+    expect(mentionsDevice(text, dev(id))).toBe(true);
+  });
+  it.each([
+    ["Which machine needs a tool change first?", "cnc-02"],
+    ["Is any tool wearing faster than usual?", "cnc-03"],
+    ["Lathe 20 and cnc-021", "cnc-02"],
+    ["Lathe 1 only", "cnc-02"],
+    ["Mill-turn 1", "cnc-03"],
+    ["", "cnc-01"],
+  ])("%s does not name %s", (text, id) => {
+    expect(mentionsDevice(text, dev(id))).toBe(false);
+  });
+});
+
+describe("guardDevice", () => {
+  it("applies a named machine and ignores an unnamed one", () => {
+    expect(guardDevice("cnc-02", "Lathe 2 tools?", FACTORY.devices)).toEqual({
+      device_id: "cnc-02",
+    });
+    expect(guardDevice("cnc-02", "Any tool due?", FACTORY.devices)).toEqual({
+      device_id: undefined,
+      ignored: "cnc-02",
+    });
+  });
+  it("passes through when nothing was requested or there is no chat text", () => {
+    expect(guardDevice(undefined, "x", FACTORY.devices)).toEqual({
+      device_id: undefined,
+    });
+    expect(guardDevice("cnc-02", undefined, FACTORY.devices)).toEqual({
+      device_id: "cnc-02",
+    });
+  });
+});
