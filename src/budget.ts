@@ -6,15 +6,18 @@
 
 import { DurableObject } from "cloudflare:workers";
 import {
-  decideCount,
+  decideSession,
   decideTake,
   exhaust,
   type BudgetRow,
 } from "./budget-logic";
 import {
   CLIENT_DAILY_TURNS_DEFAULT,
+  COARSE_DAILY_TURNS_DEFAULT,
+  COARSE_SESSIONS_PER_DAY_DEFAULT,
   DAILY_CHAT_TURNS_DEFAULT,
   numberVar,
+  SESSIONS_GLOBAL_PER_DAY_DEFAULT,
   SESSIONS_PER_DAY_DEFAULT,
 } from "./guards";
 
@@ -78,9 +81,13 @@ export class DemoBudget extends DurableObject<Env> {
     );
   }
 
-  /** Spend one unit if today's allowance, and this client's share of it, has
-   *  any left. `client` is the keyed hash carried in the session name. */
-  take(client: string): {
+  /** Spend one unit if today's allowance, this client's share of it and its
+   *  wider network's share (an IPv6 /48; `coarse` equals `client` when there
+   *  is none) all have any left. Both are keyed hashes from the session name. */
+  take(
+    client: string,
+    coarse: string = client,
+  ): {
     ok: boolean;
     reason?: "global" | "client";
     used: number;
@@ -95,29 +102,57 @@ export class DemoBudget extends DurableObject<Env> {
       this.env.CLIENT_DAILY_TURNS,
       CLIENT_DAILY_TURNS_DEFAULT,
     );
+    const wide = coarse !== client;
     const d = decideTake(
       this.read(date),
       this.clientCount(date, "turn", client),
       limit,
       clientLimit,
+      wide ? this.clientCount(date, "turn48", coarse) : 0,
+      wide
+        ? numberVar(this.env.COARSE_DAILY_TURNS, COARSE_DAILY_TURNS_DEFAULT)
+        : Infinity,
     );
     if (d.ok) {
       this.write(date, d.nextGlobal);
       this.writeClient(date, "turn", client, d.nextClient);
+      if (wide) this.writeClient(date, "turn48", coarse, d.nextCoarse);
     }
     return { ok: d.ok, reason: d.reason, used: d.used, limit: d.limit };
   }
 
-  /** Count one new session for this client today, if it has any left. */
-  newSession(client: string): { ok: boolean } {
+  /** Count one new session, if the day's issue cap, this client's and its
+   *  wider network's allowance have any left. Existing sessions keep working. */
+  newSession(
+    client: string,
+    coarse: string = client,
+  ): { ok: boolean; reason?: "global" | "client" } {
     const date = this.today();
-    const limit = numberVar(
-      this.env.SESSIONS_PER_DAY,
-      SESSIONS_PER_DAY_DEFAULT,
+    const wide = coarse !== client;
+    const d = decideSession(
+      this.clientCount(date, "session", "*"),
+      this.clientCount(date, "session", client),
+      wide ? this.clientCount(date, "session48", coarse) : 0,
+      {
+        global: numberVar(
+          this.env.SESSIONS_GLOBAL_PER_DAY,
+          SESSIONS_GLOBAL_PER_DAY_DEFAULT,
+        ),
+        client: numberVar(this.env.SESSIONS_PER_DAY, SESSIONS_PER_DAY_DEFAULT),
+        coarse: wide
+          ? numberVar(
+              this.env.COARSE_SESSIONS_PER_DAY,
+              COARSE_SESSIONS_PER_DAY_DEFAULT,
+            )
+          : Infinity,
+      },
     );
-    const d = decideCount(this.clientCount(date, "session", client), limit);
-    if (d.ok) this.writeClient(date, "session", client, d.used);
-    return { ok: d.ok };
+    if (d.ok) {
+      this.writeClient(date, "session", "*", d.nextGlobal);
+      this.writeClient(date, "session", client, d.nextClient);
+      if (wide) this.writeClient(date, "session48", coarse, d.nextCoarse);
+    }
+    return { ok: d.ok, reason: d.reason };
   }
 
   /** Mark today as used up (a Workers AI quota error). */

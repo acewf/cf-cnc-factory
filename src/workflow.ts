@@ -140,9 +140,11 @@ export class ShiftReportWorkflow extends AgentWorkflow<
       // One unit of the daily allowance per report, in a step of its own so
       // the narrative step's retries do not spend more.
       const { ok } = await step.do("budget", COMPUTE, async () => {
-        const client = await this.agent.sessionClient();
-        const { ok } =
-          await this.env.DemoBudget.getByName("global").take(client);
+        const { client, coarse } = await this.agent.sessionClients();
+        const { ok } = await this.env.DemoBudget.getByName("global").take(
+          client,
+          coarse,
+        );
         return { ok };
       });
       narrative = await step.do("narrative", NARRATIVE, () =>

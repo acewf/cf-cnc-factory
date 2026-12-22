@@ -17,7 +17,10 @@ vi.mock("@cloudflare/ai-chat", () => ({
     messages: unknown[] = [];
     state: unknown;
     name =
-      "0123456789abcdef0123456789abcdef-aabbccddeeff-0123456789abcdef0123456789abcdef";
+      "0123456789abcdef0123456789abcdef-aabbccddeeff-112233445566-20000-0123456789abcdef0123456789abcdef";
+    onConnect = vi.fn(async (..._a: unknown[]) => {});
+    conns: { id: string }[] = [];
+    getConnections = () => this.conns;
     onMessage = (...a: unknown[]) => h.inner(...a);
     sessionAffinity = "affinity";
     env: unknown;
@@ -247,7 +250,7 @@ describe("guards answer with a fixed reply and no AI call (criterion 12)", () =>
   it("the budget is taken for the session's client", async () => {
     const { agent, budget } = make();
     await chat(agent, ["hello"]);
-    expect(budget.take).toHaveBeenCalledWith(CLIENT);
+    expect(budget.take).toHaveBeenCalledWith(CLIENT, "112233445566");
   });
   it("a client's share used up gets its own reply", async () => {
     const { agent } = make({ budgetOk: false, refusal: "client" });
@@ -426,6 +429,18 @@ describe("empty sessions are short-lived", () => {
     expect(a.schedule).toHaveBeenCalledTimes(1);
     expect(a.schedule).toHaveBeenCalledWith(3600, "destroyIfEmpty");
   });
+  it("destroyIfEmpty waits while someone is connected", async () => {
+    const { agent } = make();
+    const a = agent as unknown as {
+      conns: { id: string }[];
+      destroy: ReturnType<typeof vi.fn>;
+      schedule: ReturnType<typeof vi.fn>;
+    };
+    a.conns.push({ id: "1" });
+    await agent.destroyIfEmpty();
+    expect(a.destroy).not.toHaveBeenCalled();
+    expect(a.schedule).toHaveBeenCalledWith(3600, "destroyIfEmpty");
+  });
   it("destroyIfEmpty destroys only a session with no answered turn", async () => {
     const { agent } = make();
     const destroy = (agent as unknown as { destroy: ReturnType<typeof vi.fn> })
@@ -471,6 +486,19 @@ describe("reminder cap holds under parallel calls (L3)", () => {
   });
 });
 
+describe("no-op writes are free", () => {
+  it("removeNote of an unknown id sets no state", () => {
+    const { agent } = make();
+    const set = vi.spyOn(agent, "setState");
+    agent.removeNote("nope");
+    expect(set).not.toHaveBeenCalled();
+    agent.rememberNote({ text: "n" });
+    set.mockClear();
+    agent.removeNote(agent.state.notes[0].id);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("getSnapshot is cached on the overlay version", () => {
   it("rebuilds only when the version moves", () => {
     const { agent } = make();
@@ -509,14 +537,14 @@ describe("the frame filter wraps onMessage (H1)", () => {
     expect(c.close).toHaveBeenCalledWith(1009, expect.any(String));
     expect(h.inner).not.toHaveBeenCalled();
   });
-  it("closes the socket past 20 frames in a burst", async () => {
+  it("closes the socket past 15 frames in a burst", async () => {
     const { agent } = make();
     const c = conn();
-    for (let i = 0; i < 20; i++) await agent.onMessage(c as never, "{}");
+    for (let i = 0; i < 15; i++) await agent.onMessage(c as never, "{}");
     expect(c.close).not.toHaveBeenCalled();
     await agent.onMessage(c as never, "{}");
     expect(c.close).toHaveBeenCalledWith(1008, expect.any(String));
-    expect(h.inner).toHaveBeenCalledTimes(20);
+    expect(h.inner).toHaveBeenCalledTimes(15);
   });
   it("sends a chat request on with the server's history and the new text only", async () => {
     const { agent } = make();
@@ -547,7 +575,75 @@ describe("the frame filter wraps onMessage (H1)", () => {
   it("lets the clear frame through", async () => {
     const { agent } = make();
     const frame = JSON.stringify({ type: "cf_agent_chat_clear" });
+    (agent as unknown as { messages: unknown[] }).messages = [user("x")];
     await agent.onMessage(conn() as never, frame);
     expect(h.inner).toHaveBeenCalledWith(expect.anything(), frame);
+  });
+  it("drops a clear of an empty chat", async () => {
+    const { agent } = make();
+    await agent.onMessage(
+      conn() as never,
+      JSON.stringify({ type: "cf_agent_chat_clear" }),
+    );
+    expect(h.inner).not.toHaveBeenCalled();
+  });
+  it("shares one bucket across a session's sockets", async () => {
+    const { agent } = make();
+    const a = conn();
+    const b = { id: "c2", close: vi.fn() };
+    for (let i = 0; i < 8; i++) {
+      await agent.onMessage(a as never, "{}");
+      await agent.onMessage(b as never, "{}");
+    }
+    // 16 frames in all: the 16th is over the session's burst of 15.
+    expect(b.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(a.close).not.toHaveBeenCalled();
+  });
+  it("refuses a fourth socket", async () => {
+    const { agent } = make();
+    const a = agent as unknown as {
+      conns: { id: string }[];
+      onConnect: (c: unknown, x: unknown) => Promise<void>;
+    };
+    a.conns.push({ id: "1" }, { id: "2" }, { id: "3" });
+    const ok = conn();
+    await a.onConnect(ok, {});
+    expect(ok.close).not.toHaveBeenCalled();
+    a.conns.push({ id: "4" });
+    const over = conn();
+    await a.onConnect(over, {});
+    expect(over.close).toHaveBeenCalledWith(1008, expect.any(String));
+  });
+  it("takes one chat turn at a time, and not twice within 3 s", async () => {
+    const { agent } = make();
+    const c = conn() as {
+      id: string;
+      close: unknown;
+      send: ReturnType<typeof vi.fn>;
+    };
+    c.send = vi.fn();
+    let release!: () => void;
+    h.inner.mockImplementationOnce(
+      () => new Promise<void>((r) => (release = r)),
+    );
+    const first = agent.onMessage(c as never, chatFrame([user("one")]));
+    await agent.onMessage(c as never, chatFrame([user("two")]));
+    expect(h.inner).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(c.send.mock.calls[0][0])).toMatchObject({
+      type: "cf_agent_use_chat_response",
+      id: "req1",
+      done: true,
+    });
+    release();
+    await first;
+    // The turn is over, but it began under 3 s ago.
+    await agent.onMessage(c as never, chatFrame([user("three")]));
+    expect(h.inner).toHaveBeenCalledTimes(1);
+    expect(c.send).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 3500);
+    await agent.onMessage(c as never, chatFrame([user("four")]));
+    vi.useRealTimers();
+    expect(h.inner).toHaveBeenCalledTimes(2);
   });
 });

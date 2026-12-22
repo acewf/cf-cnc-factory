@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientKey } from "../src/client-key";
+import { clientKey, coarseKey } from "../src/client-key";
 
 describe("clientKey", () => {
   it("keeps an IPv4 address whole", () => {
@@ -36,5 +36,21 @@ describe("clientKey", () => {
     ]) {
       expect(clientKey(bad as string)).toBe("unknown");
     }
+  });
+});
+
+describe("coarseKey", () => {
+  it("widens an IPv6 /64 to its /48 and leaves IPv4 alone", () => {
+    expect(coarseKey(clientKey("2001:db8:1:2::1"))).toBe(
+      coarseKey(clientKey("2001:db8:1:ffff::9")),
+    );
+    expect(coarseKey(clientKey("2001:db8:1:2::1"))).toBe(
+      "v6/48:2001:0db8:0001",
+    );
+    expect(coarseKey(clientKey("2001:db8:2:2::1"))).not.toBe(
+      coarseKey(clientKey("2001:db8:1:2::1")),
+    );
+    expect(coarseKey("203.0.113.9")).toBe("203.0.113.9");
+    expect(coarseKey("unknown")).toBe("unknown");
   });
 });

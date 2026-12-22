@@ -25,17 +25,17 @@ const bodyOf = (frame: string) =>
   };
 
 describe("token bucket", () => {
-  it("allows a burst of 20, then refuses until it refills", () => {
+  it("allows a burst of 15, then refuses until it refills (30 a minute)", () => {
     let b: Bucket | undefined;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 15; i++) {
       const r = takeToken(b, 1000);
       expect(r.ok).toBe(true);
       b = r.bucket;
     }
     expect(takeToken(b, 1000).ok).toBe(false);
     expect(takeToken(b, 1400).ok).toBe(false);
-    expect(takeToken(b, 1500).ok).toBe(true);
-    expect(takeToken(b, 11_000).bucket.tokens).toBeCloseTo(19);
+    expect(takeToken(b, 3000).ok).toBe(true);
+    expect(takeToken(b, 31_000).bucket.tokens).toBeCloseTo(14);
   });
 });
 
@@ -61,7 +61,6 @@ describe("screenFrame", () => {
     expect(screenFrame(new ArrayBuffer(4), [])).toEqual({ action: "drop" });
   });
   it.each([
-    "cf_agent_chat_clear",
     "cf_agent_chat_request_cancel",
     "cf_agent_stream_resume_request",
     "cf_agent_stream_resume_ack",
@@ -71,6 +70,17 @@ describe("screenFrame", () => {
     expect(screenFrame(JSON.stringify({ type }), [])).toEqual({
       action: "pass",
     });
+  });
+  it("passes a clear on only when there is a chat to clear", () => {
+    const clear = JSON.stringify({ type: "cf_agent_chat_clear" });
+    expect(screenFrame(clear, [])).toEqual({ action: "drop" });
+    expect(screenFrame(clear, [{ id: "a", role: "user" }])).toEqual({
+      action: "pass",
+    });
+  });
+  it("marks a chat request so the agent can throttle it", () => {
+    const out = screenFrame(request([msg("c9", "user", "hi")]), []);
+    expect(out).toMatchObject({ action: "pass", chat: { id: "req-1" } });
   });
   it("passes text that is not JSON on", () => {
     expect(screenFrame("hello", [])).toEqual({ action: "pass" });

@@ -24,7 +24,10 @@ vi.mock("@cloudflare/ai-chat", () => ({
     messages: { id: string; role: string; parts: { text: string }[] }[] = [];
     state: unknown;
     name =
-      "0123456789abcdef0123456789abcdef-aabbccddeeff-0123456789abcdef0123456789abcdef";
+      "0123456789abcdef0123456789abcdef-aabbccddeeff-112233445566-20000-0123456789abcdef0123456789abcdef";
+    onConnect = vi.fn(async (..._a: unknown[]) => {});
+    conns: { id: string }[] = [];
+    getConnections = () => this.conns;
     onMessage = vi.fn(async (..._a: unknown[]) => {});
     env: unknown;
     reports = new Map<

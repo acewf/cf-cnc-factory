@@ -8,7 +8,7 @@ import {
   cookieHeader,
   hasAccess,
 } from "./access";
-import { clientKey } from "./client-key";
+import { clientKey, coarseKey } from "./client-key";
 import { failOpenLimit } from "./guards";
 import { originAllowed } from "./origin";
 import { classifyRequest, withoutInternalHeaders } from "./routes";
@@ -89,10 +89,14 @@ async function handleSession(
     return Response.json({ session: stored }, { headers });
   }
   const client = await clientHash(secret, network);
-  const { ok } = await env.DemoBudget.getByName("global").newSession(client);
+  const coarse = await clientHash(secret, coarseKey(network));
+  const { ok } = await env.DemoBudget.getByName("global").newSession(
+    client,
+    coarse,
+  );
   if (!ok) return refuse(429, "Too many new sessions today", headers);
   return Response.json(
-    { session: await mintSession(secret, client) },
+    { session: await mintSession(secret, client, coarse) },
     { headers },
   );
 }

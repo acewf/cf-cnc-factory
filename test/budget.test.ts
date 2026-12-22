@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decide, decideCount, decideTake, exhaust } from "../src/budget-logic";
+import {
+  decide,
+  decideCount,
+  decideSession,
+  decideTake,
+  exhaust,
+} from "../src/budget-logic";
 
 describe("budget decision", () => {
   it("allows until the limit and counts only allowed turns", () => {
@@ -62,5 +68,68 @@ describe("per-client share", () => {
     }
     expect(ok).toBe(6);
     expect(global?.n).toBe(6);
+  });
+});
+
+describe("wider network and issue caps", () => {
+  it("a /48 share binds across several /64 clients", () => {
+    // Two /64s of one /48: 6 turns each would be 12; the /48 allows 12 in all.
+    let global = null as ReturnType<typeof decideTake>["nextGlobal"] | null;
+    const mine = [0, 0];
+    let wide = 0;
+    let ok = 0;
+    for (let i = 0; i < 40; i++) {
+      const c = i % 2;
+      const d = decideTake(global, mine[c], 25, 6, wide, 12);
+      if (d.ok) ok++;
+      global = d.nextGlobal;
+      mine[c] = d.nextClient;
+      wide = d.nextCoarse;
+    }
+    expect(ok).toBe(12);
+    expect(wide).toBe(12);
+    expect(decideTake(null, 0, 25, 6, 12, 12)).toMatchObject({
+      ok: false,
+      reason: "client",
+    });
+  });
+  it("a refused take counts nothing at any tier", () => {
+    const d = decideTake({ n: 1, exhausted: false }, 6, 25, 6, 3, 12);
+    expect(d).toMatchObject({ ok: false, nextClient: 6, nextCoarse: 3 });
+    expect(d.nextGlobal.n).toBe(1);
+  });
+  const limits = { global: 500, client: 10, coarse: 30 };
+  it("sessions: client, /48 and day caps each refuse, counting nothing", () => {
+    expect(decideSession(0, 0, 0, limits)).toMatchObject({
+      ok: true,
+      nextGlobal: 1,
+      nextClient: 1,
+      nextCoarse: 1,
+    });
+    expect(decideSession(5, 10, 5, limits)).toMatchObject({
+      ok: false,
+      reason: "client",
+      nextGlobal: 5,
+    });
+    expect(decideSession(5, 2, 30, limits)).toMatchObject({ ok: false });
+    expect(decideSession(500, 0, 0, limits)).toMatchObject({
+      ok: false,
+      reason: "global",
+    });
+  });
+  it("three /64s of one /48 get 30 sessions in all", () => {
+    let wide = 0;
+    let global = 0;
+    const per = [0, 0, 0];
+    let ok = 0;
+    for (let i = 0; i < 60; i++) {
+      const c = i % 3;
+      const d = decideSession(global, per[c], wide, limits);
+      if (d.ok) ok++;
+      global = d.nextGlobal;
+      per[c] = d.nextClient;
+      wide = d.nextCoarse;
+    }
+    expect(ok).toBe(30);
   });
 });

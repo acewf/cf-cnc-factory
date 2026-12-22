@@ -12,8 +12,11 @@
 import { MAX_USER_CHARS } from "./guards";
 
 export const MAX_FRAME_CHARS = 64 * 1024;
-export const FRAME_BURST = 20;
-export const FRAME_WINDOW_MS = 10_000;
+/** Per session, not per connection: 30 frames a minute, 15 at once. */
+export const FRAME_BURST = 15;
+export const FRAME_WINDOW_MS = 30_000;
+/** A chat request closer than this to the last accepted one is dropped. */
+export const CHAT_GAP_MS = 3000;
 
 const DROPPED_TYPES = new Set([
   "cf_agent_chat_messages",
@@ -21,6 +24,7 @@ const DROPPED_TYPES = new Set([
   "cf_agent_tool_approval",
 ]);
 const CHAT_REQUEST = "cf_agent_use_chat_request";
+const CHAT_CLEAR = "cf_agent_chat_clear";
 const REQUEST_ID = /^[\w-]{1,64}$/;
 
 export interface Bucket {
@@ -45,7 +49,7 @@ export function takeToken(
 }
 
 export type FrameDecision =
-  | { action: "pass"; message?: string }
+  | { action: "pass"; message?: string; chat?: { id: string } }
   | { action: "drop" }
   | { action: "close"; code: number; reason: string };
 
@@ -129,10 +133,18 @@ export function screenFrame(
   }
   if (typeof parsed?.type !== "string") return { action: "pass" };
   if (DROPPED_TYPES.has(parsed.type)) return { action: "drop" };
+  // Clearing an empty chat would still write a row.
+  if (parsed.type === CHAT_CLEAR && serverMessages.length === 0) {
+    return { action: "drop" };
+  }
   if (parsed.type === CHAT_REQUEST) {
     const rewritten = rewriteChatRequest(parsed, serverMessages, newId);
     return rewritten
-      ? { action: "pass", message: rewritten }
+      ? {
+          action: "pass",
+          message: rewritten,
+          chat: { id: parsed.id as string },
+        }
       : { action: "drop" };
   }
   return { action: "pass" };

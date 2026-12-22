@@ -177,7 +177,9 @@ try {
   check(
     "POST /api/session issues a signed name",
     issued.status === 200 &&
-      /^[0-9a-f]{32}-[0-9a-f]{12}-[0-9a-f]{32}$/.test(session),
+      /^[0-9a-f]{32}-[0-9a-f]{12}-[0-9a-f]{12}-[0-9]{5}-[0-9a-f]{32}$/.test(
+        session,
+      ),
     `status ${issued.status}`,
   );
   const again = await (await post("/api/session", { session })).json();

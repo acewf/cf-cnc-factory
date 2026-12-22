@@ -162,9 +162,21 @@ describe("POST /api/session", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     const { session } = (await res.json()) as { session: string };
     const client = await clientHash(SECRET, "203.0.113.9");
-    expect(await verifySession(SECRET, session)).toEqual({ client });
-    expect(newSession).toHaveBeenCalledWith(client);
+    expect(await verifySession(SECRET, session)).toEqual({
+      client,
+      coarse: await clientHash(SECRET, "203.0.113.9"),
+    });
+    expect(newSession).toHaveBeenCalledWith(client, expect.any(String));
     expect(session).not.toContain("203");
+  });
+  it("keys IPv6 by /64 and by the wider /48", async () => {
+    const ips = ["2001:db8:1:2::1", "2001:db8:1:3::1", "2001:db8:2:2::1"];
+    for (const ip of ips)
+      await post("/api/session", {}, { "CF-Connecting-IP": ip });
+    const [a, b, c] = newSession.mock.calls;
+    expect(a[0]).not.toBe(b[0]);
+    expect(a[1]).toBe(b[1]);
+    expect(a[1]).not.toBe(c[1]);
   });
   it("groups IPv6 by /64", async () => {
     await post("/api/session", {}, { "CF-Connecting-IP": "2001:db8:1:2::1" });

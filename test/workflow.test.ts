@@ -39,7 +39,10 @@ function make(opts: Opts = {}) {
     reportWear: vi.fn(async () => PARTS.wear),
     reportDowntime: vi.fn(async () => PARTS.downtime),
     reportFacts: vi.fn(async () => ({ facts: true })),
-    sessionClient: vi.fn(async () => "aabbccddeeff"),
+    sessionClients: vi.fn(async () => ({
+      client: "aabbccddeeff",
+      coarse: "112233445566",
+    })),
     saveReport: vi.fn(async () => "report-1"),
     scheduleReportFollowUp: vi.fn(async () => ({ scheduled: true })),
   };

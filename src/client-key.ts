@@ -39,3 +39,10 @@ export function clientKey(ip: string | null | undefined): string {
     .map((g) => g.padStart(4, "0"))
     .join(":")}`;
 }
+
+/** The coarser network of a `clientKey`: an IPv6 /64 widens to its /48 (a
+ *  subscriber may hold many /64s of one /48); an IPv4 address is its own. */
+export function coarseKey(key: string): string {
+  if (!key.startsWith("v6:")) return key;
+  return `v6/48:${key.split(":").slice(1, 4).join(":")}`;
+}

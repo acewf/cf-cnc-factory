@@ -6,6 +6,9 @@ export const DAILY_CHAT_TURNS_DEFAULT = 25;
 export const SESSION_TURN_LIMIT_DEFAULT = 20;
 export const CLIENT_DAILY_TURNS_DEFAULT = 6;
 export const SESSIONS_PER_DAY_DEFAULT = 10;
+export const SESSIONS_GLOBAL_PER_DAY_DEFAULT = 500;
+export const COARSE_SESSIONS_PER_DAY_DEFAULT = 30;
+export const COARSE_DAILY_TURNS_DEFAULT = 12;
 export const FOLLOW_UP_DELAY_DEFAULT_S = 120;
 
 /** Most characters (text plus kept tool results) the model is sent. */

@@ -86,6 +86,101 @@ describe("session flow", () => {
   });
 });
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const chatRequest = (id: string, text: string) =>
+  JSON.stringify({
+    type: "cf_agent_use_chat_request",
+    id,
+    init: {
+      method: "POST",
+      body: JSON.stringify({
+        messages: [
+          { id: `m-${id}`, role: "user", parts: [{ type: "text", text }] },
+        ],
+      }),
+    },
+  });
+
+async function attach(session: string) {
+  const ws = (await socket(session, { Origin: ORIGIN })).webSocket!;
+  ws.accept();
+  const log = { frames: [] as string[], closed: null as number | null };
+  ws.addEventListener("message", (e) => log.frames.push(String(e.data)));
+  ws.addEventListener("close", (e) => (log.closed = e.code));
+  return { ws, log };
+}
+
+describe("one session, many sockets", () => {
+  it("refuses sockets beyond 3, closes a flooder, and no-op frames write no state", async () => {
+    const session = await issue();
+    const socks: Awaited<ReturnType<typeof attach>>[] = [];
+    for (let i = 0; i < 5; i++) socks.push(await attach(session));
+    await sleep(500);
+    expect(socks.map((s) => s.log.closed)).toEqual([
+      null,
+      null,
+      null,
+      1008,
+      1008,
+    ]);
+
+    const states = () =>
+      socks
+        .slice(0, 3)
+        .reduce(
+          (n, s) =>
+            n +
+            s.log.frames.filter((f) => f.includes('"cf_agent_state"')).length,
+          0,
+        );
+    const before = states();
+    const rpc = JSON.stringify({
+      type: "rpc",
+      id: "x",
+      method: "removeNote",
+      args: ["nope"],
+    });
+    for (let i = 0; i < 40; i++) {
+      try {
+        socks[i % 3].ws.send(rpc);
+      } catch {
+        // that socket was closed
+      }
+    }
+    await sleep(800);
+    // The session-wide bucket closes the offending sockets...
+    expect(socks.slice(0, 3).some((s) => s.log.closed === 1008)).toBe(true);
+    // ...and a removeNote of nothing broadcasts no state.
+    expect(states()).toBe(before);
+  });
+
+  it("drops a chat request close behind another: nothing of it is stored", async () => {
+    const session = await issue();
+    const { ws, log } = await attach(session);
+    await sleep(300);
+    // The first is answered with a fixed reply (no model); the second comes
+    // inside the 3 s gap.
+    ws.send(chatRequest("req1", "a".repeat(1001)));
+    ws.send(chatRequest("req2", "second-marker"));
+    await sleep(1500);
+    const stored = await SELF.fetch(
+      `https://demo.undrd.app/agents/factory-agent/${session}/get-messages`,
+    );
+    const text = JSON.stringify(await stored.json());
+    expect(text).toContain("aaaa");
+    expect(text).not.toContain("second-marker");
+    const settled = log.frames
+      .map(
+        (f) => JSON.parse(f) as { type?: string; id?: string; done?: boolean },
+      )
+      .filter(
+        (m) => m.type === "cf_agent_use_chat_response" && m.id === "req2",
+      );
+    expect(settled).toEqual([expect.objectContaining({ done: true })]);
+    ws.close();
+  });
+});
+
 describe("DemoBudget per-client share", () => {
   it("gives one client 6 of the day's 25 turns, and others the rest", async () => {
     const budget = env.DemoBudget.getByName("global");
@@ -98,6 +193,22 @@ describe("DemoBudget per-client share", () => {
       reason: "client",
     });
     expect((await budget.take("clientb00002")).ok).toBe(true);
+  });
+
+  it("a /48 shares 12 turns and 30 sessions across its /64s", async () => {
+    const budget = env.DemoBudget.getByName("global");
+    let turns = 0;
+    for (let i = 0; i < 20; i++)
+      if ((await budget.take(`wide-c${i % 3}0000`, "wide48000001")).ok) turns++;
+    // 3 clients x 6 would be 18; the /48 allows 12 (and the day's 25 less
+    // what earlier tests took still leaves room).
+    expect(turns).toBeLessThanOrEqual(12);
+    expect(turns).toBeGreaterThan(0);
+    let sessions = 0;
+    for (let i = 0; i < 40; i++)
+      if ((await budget.newSession(`ws-c${i % 4}00000`, "wide48000002")).ok)
+        sessions++;
+    expect(sessions).toBe(30);
   });
 
   it("allows 10 new sessions a day per client", async () => {

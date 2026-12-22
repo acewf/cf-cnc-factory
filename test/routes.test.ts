@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classifyRequest, withoutInternalHeaders } from "../src/routes";
 
-const id = `${"3f2b8c1e9d4a4e7b8a1c5d6e7f8a9b0c"}-aabbccddeeff-${"0123456789abcdef0123456789abcdef"}`;
+const id = `${"3f2b8c1e9d4a4e7b8a1c5d6e7f8a9b0c"}-aabbccddeeff-112233445566-20000-${"0123456789abcdef0123456789abcdef"}`;
 const kind = (path: string) =>
   classifyRequest(`https://demo.undrd.app${path}`).kind;
 
