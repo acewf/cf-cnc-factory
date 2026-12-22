@@ -432,7 +432,12 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
       maxOutputTokens: 400,
       temperature: 0,
       abortSignal: options?.abortSignal,
-      prepareStep: ({ stepNumber }) => stepPolicy(route, stepNumber),
+      prepareStep: ({ stepNumber, steps }) =>
+        stepPolicy(
+          route,
+          stepNumber,
+          steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)),
+        ),
     });
     return result.toUIMessageStreamResponse({
       onError: (e) => {

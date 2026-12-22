@@ -53,9 +53,48 @@ describe("stepPolicy", () => {
       activeTools: route.tools,
       toolChoice: { type: "tool", toolName: "list_stops" },
     });
-    expect(stepPolicy(route, 1).toolChoice).toBe("auto");
-    expect(stepPolicy(route, 2).toolChoice).toBe("none");
-    expect(stepPolicy(route, 5).toolChoice).toBe("none");
+    expect(stepPolicy(route, 1)).toEqual({
+      activeTools: route.tools,
+      toolChoice: "auto",
+    });
+    expect(stepPolicy(route, 2)).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
+    expect(stepPolicy(route, 5)).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
+  });
+  it("step 1 offers only the routed tools not yet called", () => {
+    const route = routeIntent("Explain the longest stop in the last shift.");
+    expect(stepPolicy(route, 1, ["list_stops"])).toEqual({
+      activeTools: ["explain_stop", "classify_stop"],
+      toolChoice: "auto",
+    });
+  });
+  it("step 1 sends no tools once every routed tool was called", () => {
+    const route = routeIntent("Which machine needs a tool change first?");
+    expect(stepPolicy(route, 1, ["get_tool_status", "remember_note"])).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
+    const one = routeIntent("Remember: x");
+    expect(stepPolicy(one, 1, ["remember_note"])).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
+  });
+  it("the unrouted group is auto at step 0 and follows the same later rules", () => {
+    const route = routeIntent("hello");
+    expect(stepPolicy(route, 0).activeTools).toHaveLength(10);
+    const s1 = stepPolicy(route, 1, ["get_oee"]);
+    expect(s1.activeTools).toHaveLength(9);
+    expect(s1.activeTools).not.toContain("get_oee");
+    expect(stepPolicy(route, 2)).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
   });
   it("uses auto at step 0 when nothing is forced", () => {
     expect(stepPolicy(routeIntent("hello"), 0).toolChoice).toBe("auto");

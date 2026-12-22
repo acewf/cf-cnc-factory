@@ -113,3 +113,15 @@ Done: explained the current token screen (the account is chosen in the permissio
 The first live validation run returned doubled text and failed tool calls. Root cause: Workers AI now sends each streamed token and tool-call fragment twice (legacy and OpenAI-style fields) and the provider library reads both. Normalise the stream before the provider sees it, accept string booleans and numbers in tool inputs, and prove both with tests built from a captured stream.
 
 Done: stream normaliser around the AI binding (`src/ai-binding.ts`), lenient boolean and integer tool inputs, narrative reader that takes one of two text fields, tests built from a captured stream (raw binding reproduces the bug, normalised one does not); a limited live check showed single, correct tool calls.
+
+## 2026-12-22 — Assistant → review sub-agent, live stream fix (summary)
+
+Review the stream fix without live calls: the SSE transform's framing, split UTF-8, cancellation and what it may drop, the lenient tool inputs, and the captured fixtures.
+
+Done: approved and merged; two hardening suggestions carried into the next change.
+
+## 2026-12-22 — Assistant → implementation sub-agent, step policy (summary)
+
+After the stream fix, Llama 3.3 still re-called the same tool and then printed the call as JSON instead of answering. Stop offering a tool once it has been called, send no tools on the last step, tell the model to answer in words, harden the stream normaliser, and check the eight example prompts once against live Workers AI.
+
+Done: step policy offers only uncalled tools at step 1 and none at step 2 (empty tool lists are stripped before the binding), a prompt rule to answer in words, line-based and narrower stream normaliser with tests; the live check answered 7 of 8 prompts in words, with three wrong or vague figures and one JSON reply.
