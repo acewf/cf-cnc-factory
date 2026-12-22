@@ -1,0 +1,6 @@
+env.d.ts
+dist
+node_modules
+.wrangler
+package-lock.json
+src/data/factory.json

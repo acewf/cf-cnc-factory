@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cf-cnc-factory",
+  "main": "src/server.ts",
+  "compatibility_date": "2026-06-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI", "remote": true },
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/agents/*", "/api/*"],
+  },
+  "vars": {
+    "DAILY_CHAT_TURNS": "25",
+    "SESSION_TURN_LIMIT": "20",
+    "FOLLOW_UP_DELAY_S": "120",
+  },
+  "routes": [{ "pattern": "demo.undrd.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+}
