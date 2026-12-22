@@ -18,6 +18,7 @@
     "format": "prettier --write .",
     "check": "prettier --check . && eslint . && tsc --noEmit",
     "test": "vitest run",
+    "test:workers": "vitest run -c vitest.workers.config.ts",
     "smoke": "vite build && node scripts/smoke.mjs"
   },
   "dependencies": {
