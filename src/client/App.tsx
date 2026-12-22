@@ -26,6 +26,8 @@ function Session({ sessionId }: { sessionId: string }) {
   const [connected, setConnected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const closeToast = useCallback(() => setToast(null), []);
+
   const agent = useAgent<FactoryAgent, FactoryState>({
     agent: "FactoryAgent",
     name: sessionId,
@@ -80,7 +82,7 @@ function Session({ sessionId }: { sessionId: string }) {
           onRemoveNote={(id) => void agent.stub.removeNote(id)}
         />
       </div>
-      {toast && <Toast message={toast} onClose={() => setToast(null)} />}
+      {toast && <Toast message={toast} onClose={closeToast} />}
     </>
   );
 }

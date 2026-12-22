@@ -17,6 +17,13 @@ describe("classifyRequest", () => {
     expect(kind(`/agents/factory-agent/${id}/get-messages`)).toBe("agent");
     expect(kind(`/agents/factory-agent/${id}/`)).toBe("agent");
   });
+  it("rejects a sub-agent path", () => {
+    expect(kind(`/agents/factory-agent/${id}/sub/other-agent/x`)).toBe(
+      "reject",
+    );
+    expect(kind(`/agents/factory-agent/${id}/sub`)).toBe("reject");
+    expect(kind(`/agents/factory-agent/${id}/submit`)).toBe("agent");
+  });
   it("rejects everything else under /agents", () => {
     expect(kind("/agents/factory-agent/default")).toBe("reject");
     expect(kind("/agents/demo-budget/global")).toBe("reject");

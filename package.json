@@ -18,10 +18,10 @@
     "format": "prettier --write .",
     "check": "prettier --check . && eslint . && tsc --noEmit",
     "test": "vitest run",
-    "test:workers": "vitest run -c vitest.workers.config.ts"
+    "smoke": "vite build && node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@cloudflare/ai-chat": "^0.9.3",
+    "@cloudflare/ai-chat": "0.9.3",
     "@streamdown/code": "^1.1.1",
     "agents": "^0.17.4",
     "ai": "^6.0.197",

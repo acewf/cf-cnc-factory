@@ -15,7 +15,7 @@ import { createWorkersAI } from "workers-ai-provider";
 import { FACTORY, FACTORY_NOW } from "./data";
 import type { Classification, DeviceId } from "./domain/types";
 import {
-  countUserMessages,
+  contextChars,
   failOpenLimit,
   guardTurn,
   isQuotaError,
@@ -23,6 +23,7 @@ import {
   numberVar,
   QUOTA_TEXT,
   recentMessages,
+  sanitizeMessages,
   SESSION_TURN_LIMIT_DEFAULT,
 } from "./guards";
 import { routeIntent, stepPolicy } from "./intent";
@@ -58,6 +59,11 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     void this.sql`CREATE TABLE IF NOT EXISTS reports(
       id TEXT PRIMARY KEY, shift_key TEXT, created_at INTEGER, json TEXT)`;
     await this.scheduleEvery(86400, "sweepIdle");
+  }
+
+  /** No sub-agent facets are offered; the Worker rejects /sub/ paths too. */
+  async onBeforeSubAgent() {
+    return new Response("Not found", { status: 404 });
   }
 
   /** Only the agent writes state: every client-originated setState is refused. */
@@ -158,21 +164,32 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
 
   // ---- chat ---------------------------------------------------------------
 
+  /** Turns that passed the guards. Kept in storage, not in the history, which
+   *  a client can clear or forge. */
+  private turns(): number {
+    return this.ctx.storage.kv.get<number>("turns") ?? 0;
+  }
+
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    const text = lastUserText(this.messages);
+    // The history is client-writable: only text and tool parts of user and
+    // assistant messages are trusted to be sent on, and only a short slice.
+    const history = sanitizeMessages(this.messages);
+    const recent = recentMessages(history, HISTORY_MESSAGES);
+    const text = lastUserText(history);
     const guard = await guardTurn({
       lastUserText: text,
-      // AIChatAgent has already appended the message being answered.
-      userMessageCount: countUserMessages(this.messages) - 1,
+      userMessageCount: this.turns(),
       sessionLimit: numberVar(
         this.env.SESSION_TURN_LIMIT,
         SESSION_TURN_LIMIT_DEFAULT,
       ),
+      contextChars: contextChars(recent),
       rateAllowed: () =>
         failOpenLimit("CHAT_RATE", this.env.CHAT_RATE, this.name),
       takeBudget: () => this.env.DemoBudget.getByName("global").take(),
     });
     if (!guard.ok) return staticReply(guard.reply);
+    this.ctx.storage.kv.put("turns", this.turns() + 1);
 
     this.touch();
     const route = routeIntent(text);
@@ -186,9 +203,7 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         now: FACTORY_NOW,
       }),
       messages: pruneMessages({
-        messages: await convertToModelMessages(
-          recentMessages(this.messages, HISTORY_MESSAGES),
-        ),
+        messages: await convertToModelMessages(recent),
         toolCalls: "before-last-2-messages",
       }),
       tools: buildTools(this.host),
@@ -253,11 +268,14 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
   }
 
   async userFollowUp(payload: FollowUpPayload) {
-    await this.say(`Reminder: ${payload.message}`, "follow-up");
-    this.setState({
-      ...this.state,
-      followUps: this.state.followUps.filter((f) => f.id !== payload.id),
-    });
+    try {
+      await this.say(`Reminder: ${payload.message}`, "follow-up");
+    } finally {
+      this.setState({
+        ...this.state,
+        followUps: this.state.followUps.filter((f) => f.id !== payload.id),
+      });
+    }
   }
 
   async sweepIdle() {
