@@ -83,7 +83,6 @@ export function factoryLosses(
       resolved.to,
     );
     const figures = deviceFigures(collected.total, { rate });
-    if (figures.oee === null) continue;
     const totals = collected.total;
     planned += totals.planned_s;
     excluded += totals.excluded_s;

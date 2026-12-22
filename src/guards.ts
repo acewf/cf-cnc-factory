@@ -31,6 +31,9 @@ export type GuardResult =
 
 export interface GuardInput {
   lastUserText: string;
+  /** User messages already in the session, NOT counting the one being
+   *  answered (AIChatAgent has appended it already, so P2 passes count - 1):
+   *  turn 20 is allowed and turn 21 refused at a limit of 20. */
   userMessageCount: number;
   sessionLimit: number;
   /** true when CHAT_RATE allows the turn (fail open upstream) */

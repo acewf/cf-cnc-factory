@@ -26,6 +26,12 @@ describe("losses", () => {
       "no_data",
     ]);
   });
+  it("keeps a machine with no OEE in planned time (current shift)", () => {
+    const c = factoryLosses(FACTORY, [], "current_shift");
+    expect(c.planned_s).toBe(18000);
+    expect(c.unrated_run_s).toBeGreaterThanOrEqual(3600);
+    expect(Math.abs(sum(c) - c.planned_s)).toBeLessThanOrEqual(1);
+  });
   it("adds up over the last 7 days and excludes nothing", () => {
     const w = factoryLosses(FACTORY, [], "last_7_days");
     expect(Math.abs(sum(w) - w.planned_s)).toBeLessThanOrEqual(1);

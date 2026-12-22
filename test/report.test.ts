@@ -40,6 +40,18 @@ describe("report", () => {
       narrativeIsGrounded("OEE was 77% against 80%, lowest at Mill 1.", parts),
     ).toBe(true);
   });
+  it("reads 1,320 as one thousand three hundred and twenty", () => {
+    expect(JSON.stringify(reportFacts(parts))).not.toMatch(/1320|1\.32/);
+    expect(narrativeIsGrounded("Stops took 1,320 s.", parts)).toBe(false);
+    const withFact = {
+      ...parts,
+      downtime: {
+        ...parts.downtime,
+        stops: [{ ...parts.downtime.stops[0], duration_min: 1320 }],
+      },
+    };
+    expect(narrativeIsGrounded("Stops took 1,320 s.", withFact)).toBe(true);
+  });
   it("renders the markdown", () => {
     const report = assembleReport(
       parts,

@@ -198,10 +198,19 @@ export function templateNarrative(parts: ReportParts): string {
   return lines.join(" ");
 }
 
-const NUMBER_TOKEN = /\d+(?:[.,]\d+)?/g;
+// "1,320" is one number (thousands separator), "1,5" a decimal comma.
+const NUMBER_TOKEN = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?/g;
+
+function value(token: string): number {
+  return Number(
+    /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(token)
+      ? token.replace(/,/g, "")
+      : token.replace(",", "."),
+  );
+}
 
 function canonical(token: string): string {
-  return String(Number(token.replace(",", ".")));
+  return String(value(token));
 }
 
 /** Every number token of `text` must match a value in the facts after
@@ -213,7 +222,7 @@ export function narrativeIsGrounded(text: string, parts: ReportParts): boolean {
   for (const token of JSON.stringify(reportFacts(parts)).match(NUMBER_TOKEN) ??
     []) {
     allowed.add(canonical(token));
-    allowed.add(String(Math.round(Number(token.replace(",", ".")))));
+    allowed.add(String(Math.round(value(token))));
   }
   return (text.match(NUMBER_TOKEN) ?? []).every((t) =>
     allowed.has(canonical(t)),

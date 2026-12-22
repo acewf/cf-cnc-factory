@@ -42,6 +42,14 @@ describe("guardTurn", () => {
     });
     expect((await guardTurn(input({ userMessageCount: 19 }))).ok).toBe(true);
   });
+  it("allows turn 20 and refuses turn 21 when the count excludes the current message", async () => {
+    // 19 earlier user messages: this is turn 20
+    expect((await guardTurn(input({ userMessageCount: 19 }))).ok).toBe(true);
+    // 20 earlier: this is turn 21
+    expect(await guardTurn(input({ userMessageCount: 20 }))).toMatchObject({
+      reason: "session_limit",
+    });
+  });
   it("refuses when the rate limit says no", async () => {
     expect(
       await guardTurn(input({ rateAllowed: async () => false })),

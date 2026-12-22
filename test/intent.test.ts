@@ -67,15 +67,17 @@ describe("tool specs", () => {
     JSON.stringify(
       names.map((n) => {
         const spec = TOOL_SPECS[n as keyof typeof TOOL_SPECS];
-        const { $schema: _s, ...schema } = z.toJSONSchema(
-          spec.inputSchema,
-        ) as Record<string, unknown>;
+        // as the AI SDK sends them (zod4Schema in @ai-sdk/provider-utils)
+        const { $schema: _s, ...schema } = z.toJSONSchema(spec.inputSchema, {
+          target: "draft-7",
+          io: "input",
+        }) as Record<string, unknown>;
         return { name: n, description: spec.description, parameters: schema };
       }),
     ).length;
-  // The "all" group (nothing matched, no forced tool) offers all ten tools and
-  // is about 6000 characters as JSON Schema: over the spec's 3000, reported in
-  // the PR. Every routed group, which is what the example prompts use, fits.
+  // Spec amendment for criterion 22 (accepted in review): every routed group
+  // fits 3000 characters. The unrouted "all" group offers all ten tools and is
+  // accepted over budget, capped at 5600 (measured 5538).
   it.each(Object.entries(TOOL_GROUPS).filter(([g]) => g !== "all"))(
     "group %s fits 3000 characters",
     (_g, names) => {
@@ -83,14 +85,17 @@ describe("tool specs", () => {
     },
   );
   it("measures the all-tools group", () => {
-    expect(size(TOOL_GROUPS.all)).toBeLessThanOrEqual(6500);
+    expect(size(TOOL_GROUPS.all)).toBeLessThanOrEqual(5600);
   });
   it("keeps descriptions and parameter hints short", () => {
     for (const [name, spec] of Object.entries(TOOL_SPECS)) {
       expect(spec.description.length, name).toBeLessThanOrEqual(160);
       expect(spec.description.startsWith("Use when the user asks")).toBe(true);
       const props = (
-        z.toJSONSchema(spec.inputSchema) as {
+        z.toJSONSchema(spec.inputSchema, {
+          target: "draft-7",
+          io: "input",
+        }) as {
           properties: Record<string, { description?: string }>;
         }
       ).properties;
