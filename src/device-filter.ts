@@ -6,21 +6,21 @@ import type { DeviceId } from "./domain/types";
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** true when `text` names the machine by id ("cnc-02", "cnc 02", "cnc02") or
- *  by name ("Lathe 2", "mill-turn 1"), case-insensitive, whole numbers only. */
+/** true when `text` names the machine by id ("cnc-02", "cnc 02", "cnc02",
+ *  "cnc #2") or by name ("Lathe 2", "LATHE 02", "lathe #2", "mill-turn 1"),
+ *  case-insensitive, whole numbers only. */
 export function mentionsDevice(
   text: string,
   device: { id: string; name: string },
 ): boolean {
   const patterns: string[] = [];
   const id = /^([a-z]+)[\s_-]*0*(\d+)$/i.exec(device.id);
-  if (id) patterns.push(`${escape(id[1])}[\\s_-]*0*${id[2]}`);
+  if (id) patterns.push(`${escape(id[1])}[\\s#_-]*0*${id[2]}`);
   else patterns.push(escape(device.id));
-  const parts = device.name
-    .trim()
-    .split(/[\s-]+/)
-    .map(escape);
-  patterns.push(parts.join("[\\s-]*"));
+  const words = device.name.trim().split(/[\s-]+/);
+  const num = /^\d+$/.test(words[words.length - 1]) ? words.pop() : null;
+  const head = words.map(escape).join("[\\s-]*");
+  patterns.push(num ? `${head}[\\s#-]*0*${num}` : head);
   return patterns.some((p) =>
     new RegExp(`(?<![A-Za-z0-9])${p}(?![0-9])`, "i").test(text),
   );

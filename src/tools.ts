@@ -9,7 +9,7 @@ import { minutes, pct, round } from "./domain/format";
 import { factoryLosses } from "./domain/losses";
 import { factoryOee } from "./domain/oee";
 import { explainStop, listStops } from "./domain/stops";
-import { measurements } from "./domain/measurements";
+import { measurements, type Reading } from "./domain/measurements";
 import { toolStatus } from "./domain/wear";
 import type {
   DeviceId,
@@ -340,13 +340,20 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
 
     get_measurements: tool({
       ...TOOL_SPECS.get_measurements,
-      execute: (input) =>
-        guarded(
+      execute: (input) => {
+        let all: Reading[] = [];
+        return guarded(
           () => {
             const m = measurements(FACTORY, input.period, {
               onlyOot: input.only_out_of_tolerance,
               deviceId: dev(input).device_id,
             });
+            // every reading of the period, for the summary's counts
+            all = measurements(FACTORY, m.period, {
+              onlyOot: input.only_out_of_tolerance,
+              deviceId: dev(input).device_id,
+              limit: Number.MAX_SAFE_INTEGER,
+            }).readings;
             return {
               period: m.period.label,
               total: m.total,
@@ -365,9 +372,10 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               })),
             };
           },
-          (o) => summarizeMeasurements(o, input),
+          (o) => summarizeMeasurements(o, input, all),
           dev(input).ignored,
-        ),
+        );
+      },
     }),
 
     start_shift_report: tool({

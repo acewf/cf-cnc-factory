@@ -11,7 +11,15 @@ function callKey(c: unknown): string {
   const f = (
     o.function && typeof o.function === "object" ? o.function : o
   ) as Record<string, unknown>;
-  return JSON.stringify([f.name ?? null, f.arguments ?? null]);
+  let args = f.arguments ?? null;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      // partial JSON fragment: compared as the text it is
+    }
+  }
+  return JSON.stringify([f.name ?? null, args]);
 }
 
 /** Drop the legacy duplicates of one parsed SSE chunk, each only when it is

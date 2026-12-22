@@ -86,6 +86,21 @@ describe("normalizeSseEvent", () => {
     const e = { choices: [{ delta: { content: "" } }], response: "text" };
     expect(normalizeSseEvent(e)).toBe(e);
   });
+  it("compares arguments as JSON, so an object and its string are equal", () => {
+    const e = {
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { function: { name: "get_oee", arguments: '{"a": 1}' } },
+            ],
+          },
+        },
+      ],
+      tool_calls: [{ name: "get_oee", arguments: { a: 1 } }],
+    };
+    expect(normalizeSseEvent(e)).toEqual({ choices: e.choices });
+  });
   it("keeps top-level tool_calls when delta.tool_calls is [] or differs", () => {
     const calls = [{ name: "get_oee", arguments: "{}" }];
     const e = { choices: [{ delta: { tool_calls: [] } }], tool_calls: calls };

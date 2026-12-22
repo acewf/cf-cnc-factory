@@ -18,6 +18,9 @@ function fit(parts: string[]): string {
   return s || parts[0].slice(0, MAX_SUMMARY_CHARS);
 }
 
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`;
+
 const who = (name: string, id: string) => `${name} (${id})`;
 
 export function summarizeOee(o: Out): string {
@@ -52,7 +55,7 @@ export function summarizeLosses(o: Out): string {
   const list = p
     .map(
       (x) =>
-        `${x.label_en} ${x.min} min${x.stops ? ` (${x.stops} stops)` : ""}`,
+        `${x.label_en} ${x.min} min${x.stops ? ` (${plural(x.stops, "stop")})` : ""}`,
     )
     .join(", ");
   return fit([`Largest losses, ${o.period}: ${list}.`]);
@@ -86,7 +89,7 @@ export function summarizeExplain(o: Out): string {
   ];
   if (s.alarm_codes?.length) {
     parts.push(
-      `Alarm seen ${o.occurrences_with_this_alarm} times in the data, ${o.total_min_with_this_alarm} min in total.`,
+      `Alarm seen ${plural(o.occurrences_with_this_alarm, "time")} in the data, ${o.total_min_with_this_alarm} min in total.`,
     );
   }
   if (o.suggested_reason_label)
@@ -111,37 +114,69 @@ const toolLine = (t: Out) => {
 export function summarizeTools(o: Out): string {
   const rows: Out[] = o.tools ?? [];
   if (!rows.length) return fit(["No tools match."]);
-  const parts: string[] = [];
-  const fast = rows.filter((t) => t.accelerating);
-  if (fast.length) {
-    parts.push(
-      `Accelerating (flag at ratio 1.5 or more): ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)} ratio ${t.accel_ratio}`).join(", ")}.`,
-    );
-  }
   const due = rows.filter((t) => t.due && t.est_parts_to_limit !== null);
-  const list = due.length
-    ? due
-    : rows.filter((t) => t.est_parts_to_limit !== null);
-  list.slice(0, 3).forEach((t, i) => {
-    parts.push(
+  const list = (
+    due.length ? due : rows.filter((t) => t.est_parts_to_limit !== null)
+  ).slice(0, 3);
+  const lines = list.map(
+    (t, i) =>
       `${i === 0 ? (due.length ? "Due first:" : "Soonest:") : "Then"} ${toolLine(t)}.`,
-    );
-  });
-  return fit(parts.length ? parts : ["No tool is near its limit."]);
+  );
+  const fast = rows.filter((t) => t.accelerating);
+  const accel = fast.length
+    ? `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? "; no other tool is accelerating" : ""}.`
+    : "No tool is accelerating.";
+  if (!lines.length) return fit(["No tool is near its limit.", accel]);
+  // the accelerating sentence is never dropped: the last tool lines go first
+  for (let n = lines.length; n >= 1; n--) {
+    const s = [...lines.slice(0, n), accel].join(" ");
+    if (s.length <= MAX_SUMMARY_CHARS) return s;
+  }
+  return fit([lines[0], accel]);
 }
 
-export function summarizeMeasurements(o: Out, input: Out): string {
-  const r: Out[] = o.readings ?? [];
-  if (!r.length) {
+const OOT = new Set(["fail", "stopped"]);
+const sign = (n: number) => (n > 0 ? `+${n}` : `${n}`);
+
+const readingLine = (x: Out) =>
+  `${who(x.device_name, x.device_id)} ${tNo(x.tool)}, ${x.ts_local}: measured ${x.measured} against nominal ${x.nominal} (error ${sign(x.error)}, tolerance ±${x.tolerance.toFixed(3)}), band ${x.band}, corrected by ${sign(x.correction)}${OOT.has(x.band) ? "; out of tolerance, inspect the part" : ""}`;
+
+/** `all` is every reading of the period (the tool output lists only the
+ *  newest few), so the counts and the failing readings are complete. */
+export function summarizeMeasurements(
+  o: Out,
+  input: Out,
+  all: Out[] = o.readings ?? [],
+): string {
+  const filtered = input?.only_out_of_tolerance !== false;
+  if (!all.length) {
     return fit([
-      `${o.period}: no ${input?.only_out_of_tolerance === false ? "" : "out-of-tolerance "}readings.`,
+      `${o.period}: no ${filtered ? "out-of-tolerance " : ""}readings.`,
     ]);
   }
-  const x = r[0];
-  const sign = (n: number) => (n > 0 ? `+${n}` : `${n}`);
-  return fit([
-    `${o.period}: ${o.total} reading${o.total === 1 ? "" : "s"}. ${who(x.device_name, x.device_id)} ${tNo(x.tool)}, ${x.ts_local}: measured ${x.measured} against nominal ${x.nominal} (error ${sign(x.error)}, tolerance ±${x.tolerance.toFixed(3)}), ${x.band}, corrected by ${sign(x.correction)}; inspect the part.`,
-  ]);
+  const bands = { ok: 0, warn: 0, fail: 0, stopped: 0 } as Record<
+    string,
+    number
+  >;
+  for (const x of all) bands[x.band] = (bands[x.band] ?? 0) + 1;
+  const oot = all.filter((x) => OOT.has(x.band));
+  const parts: string[] = [];
+  if (filtered) {
+    parts.push(
+      `${o.period}: ${plural(all.length, "out-of-tolerance reading")}.`,
+    );
+  } else {
+    parts.push(
+      `${o.period}: ${plural(all.length, "reading")} (ok ${bands.ok}, warn ${bands.warn}, fail ${bands.fail}, stopped ${bands.stopped}).`,
+    );
+    if (!oot.length) parts.push("None is out of tolerance.");
+  }
+  for (const x of oot.slice(0, 2)) parts.push(`${readingLine(x)}.`);
+  if (!filtered && oot.length < 2) {
+    const w = all.find((x) => x.band === "warn");
+    if (w) parts.push(`Newest warn: ${readingLine(w)}.`);
+  }
+  return fit(parts);
 }
 
 export function summarizeWrite(

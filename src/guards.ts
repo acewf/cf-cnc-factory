@@ -142,6 +142,17 @@ export function lastUserText(messages: readonly MessageLike[]): string {
   return "";
 }
 
+/** The user message before the last one ("" when there is none). */
+export function previousUserText(messages: readonly MessageLike[]): string {
+  let seen = false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "user") continue;
+    if (seen) return messageText(messages[i]);
+    seen = true;
+  }
+  return "";
+}
+
 export function countUserMessages(messages: readonly MessageLike[]): number {
   return messages.filter((m) => m.role === "user").length;
 }

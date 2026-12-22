@@ -4,6 +4,7 @@ import { FACTORY } from "../src/data";
 import type { Classification, DeviceId } from "../src/domain/types";
 import { TOOL_GROUPS } from "../src/intent";
 import { checkClassification, withClassification } from "../src/session";
+import { summarizeLosses, summarizeMeasurements } from "../src/summaries";
 import { TOOL_NAMES, TOOL_SPECS } from "../src/tool-specs";
 import {
   buildTools,
@@ -349,21 +350,98 @@ describe("summaries (the README 'Try it' answers)", () => {
     expect(out.summary.length).toBeLessThanOrEqual(400);
     return out.summary as string;
   };
-  it("get_tool_status: the due tools in order", async () => {
+  it("get_tool_status: due tools first, then the accelerating sentence", async () => {
     const s = await summary("get_tool_status", { only_due: true, limit: 3 });
-    expect(s).toContain("Due first: Lathe 2 (cnc-02) T03");
+    expect(s.startsWith("Due first: Lathe 2 (cnc-02) T03")).toBe(true);
     expect(s).toContain("108 parts left (105 at the low end)");
     expect(s).toContain("about 5.2 h, Wed 16 Dec 20:40");
     expect(s).toContain("Then Mill 1 (cnc-03) T05 — accelerating (ratio 2.9)");
     expect(s).toContain("Thu 17 Dec 06:11");
+    // the third due tool's sentence is the one dropped to fit 400 characters
+    expect(s).not.toContain("Mill 2 (cnc-04) T02");
+    expect(s).toContain(
+      "Accelerating wear: Mill 1 (cnc-03) T05, ratio 2.9 (flag at 1.5 or more); no other tool is accelerating.",
+    );
+  });
+  it("get_tool_status: Mill 2's part-count life, and no accelerating tool", async () => {
+    const s = await summary("get_tool_status", { device_id: "cnc-04" });
     expect(s).toContain("Mill 2 (cnc-04) T02 — part-count life, 190 parts");
     expect(s).toContain("Fri 18 Dec 07:42");
+    expect(s).toContain("No tool is accelerating.");
   });
-  it("get_tool_status: names the accelerating tool", async () => {
-    const s = await summary("get_tool_status", { limit: 5 });
-    expect(s).toContain(
-      "Accelerating (flag at ratio 1.5 or more): Mill 1 (cnc-03) T05 ratio 2.9",
+  it("get_measurements unfiltered: counts by band and the failing reading first", async () => {
+    const today = await summary("get_measurements", {
+      period: "today",
+      only_out_of_tolerance: false,
+    });
+    expect(today).toMatch(
+      /\d+ readings \(ok \d+, warn \d+, fail 1, stopped 0\)/,
     );
+    expect(today).toContain("Mill-turn 1 (cnc-05) T02, Wed 16 Dec 14:48");
+    expect(today).toContain("out of tolerance, inspect the part");
+    const prev = await summary("get_measurements", {
+      period: "previous_shift",
+      only_out_of_tolerance: false,
+    });
+    expect(prev).toContain("readings (ok");
+  });
+  it("get_measurements: 'inspect the part' only for out-of-tolerance bands", async () => {
+    const s = await summary("get_measurements", {
+      period: "today",
+      only_out_of_tolerance: false,
+      device_id: "cnc-02",
+    });
+    // a filter on cnc-02 is dropped (no chat text means: applied as given)
+    expect(s).not.toContain("inspect the part");
+    expect(s).toContain("None is out of tolerance.");
+  });
+  it("summarizeMeasurements: a warn-only period names the newest warn", () => {
+    const warn = {
+      device_id: "cnc-02",
+      device_name: "Lathe 2",
+      tool: 3,
+      ts_local: "Wed 16 Dec 10:00",
+      nominal: 20,
+      measured: 20.012,
+      error: 0.012,
+      tolerance: 0.02,
+      band: "warn",
+      correction: -0.006,
+    };
+    const ok = { ...warn, band: "ok", error: 0, correction: 0 };
+    const s = summarizeMeasurements(
+      { period: "Today" },
+      { only_out_of_tolerance: false },
+      [ok, warn, ok],
+    );
+    expect(s).toContain("3 readings (ok 2, warn 1, fail 0, stopped 0)");
+    expect(s).toContain("None is out of tolerance.");
+    expect(s).toContain("Newest warn: Lathe 2 (cnc-02) T03");
+    expect(s).not.toContain("inspect the part");
+  });
+  it("plurals: one stop, one reading, one time", () => {
+    expect(
+      summarizeLosses({
+        period: "P",
+        pareto: [{ label_en: "No data", min: 50, stops: 1 }],
+      }),
+    ).toContain("No data 50 min (1 stop)");
+    expect(
+      summarizeMeasurements({ period: "Today" }, {}, [
+        {
+          device_id: "cnc-05",
+          device_name: "Mill-turn 1",
+          tool: 2,
+          ts_local: "t",
+          nominal: 25,
+          measured: 25.026,
+          error: 0.026,
+          tolerance: 0.02,
+          band: "fail",
+          correction: -0.013,
+        },
+      ]),
+    ).toContain("1 out-of-tolerance reading.");
   });
   it("get_oee: plant figures and the lowest machine", async () => {
     const s = await summary("get_oee");
@@ -407,6 +485,7 @@ describe("summaries (the README 'Try it' answers)", () => {
   });
   it("get_measurements: the out-of-tolerance reading", async () => {
     const s = await summary("get_measurements", { period: "today" });
+    expect(s).toContain("1 out-of-tolerance reading.");
     expect(s).toContain("Mill-turn 1 (cnc-05) T02");
     expect(s).toContain("14:48");
     expect(s).toContain("error +0.026, tolerance ±0.020");
