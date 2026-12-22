@@ -75,13 +75,16 @@ export class ShiftReportWorkflow extends AgentWorkflow<
     });
   }
 
-  /** Spend one unit of the daily allowance, then ask the model for the text.
-   *  Returns no text, instead of throwing, when the allowance is gone (no
-   *  retry would help). An empty answer throws, so the step retries. */
-  private async narrate(parts: ReportParts): Promise<NarrativeResult> {
+  /** Ask the model for the text. The allowance was spent once, in the
+   *  `budget` step, so this step's retries cost nothing more. Returns no text,
+   *  instead of throwing, when the allowance was gone (no retry would help).
+   *  An empty answer throws, so the step retries. */
+  private async narrate(
+    parts: ReportParts,
+    budgetOk: boolean,
+  ): Promise<NarrativeResult> {
+    if (!budgetOk) return { text: null, reason: "budget" };
     const facts = await this.agent.reportFacts(parts);
-    const budget = await this.env.DemoBudget.getByName("global").take();
-    if (!budget.ok) return { text: null, reason: "budget" };
     try {
       const out = await this.env.AI.run(MODEL, {
         messages: [
@@ -126,8 +129,14 @@ export class ShiftReportWorkflow extends AgentWorkflow<
     // The step may throw after its retries; the report then uses the template.
     let narrative: NarrativeResult;
     try {
+      // One unit of the daily allowance per report, in a step of its own so
+      // the narrative step's retries do not spend more.
+      const { ok } = await step.do("budget", COMPUTE, async () => {
+        const { ok } = await this.env.DemoBudget.getByName("global").take();
+        return { ok };
+      });
       narrative = await step.do("narrative", NARRATIVE, () =>
-        this.narrate(parts),
+        this.narrate(parts, ok),
       );
     } catch (e) {
       console.error("narrative step failed", e);

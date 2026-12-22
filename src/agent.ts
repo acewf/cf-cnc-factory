@@ -182,12 +182,21 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
       }
       throw e;
     }
+    // Decide and claim without an await in between: tool calls of one model
+    // step run in parallel, and two of them must not both start a workflow.
+    const before = this.state.activeReport?.instanceId;
     const running = await this.runningReport();
-    if (running) {
+    const current = this.state.activeReport;
+    const claimed =
+      running ??
+      (current?.status === "running" && current.instanceId !== before
+        ? current
+        : null);
+    if (claimed) {
       return {
         ok: true,
         already_running: true,
-        instance_id: running.instanceId,
+        instance_id: claimed.instanceId,
         message:
           "A shift report is already running; its progress shows in the panel.",
       };
@@ -205,6 +214,7 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         message: "Starting the shift report",
       },
     });
+    this.starting.add(instanceId);
     try {
       await this.runWorkflow("SHIFT_REPORT", { shift }, { id: instanceId });
     } catch (e) {
@@ -215,6 +225,8 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         error: "start_failed",
         message: "The shift report could not be started; please try again.",
       };
+    } finally {
+      this.starting.delete(instanceId);
     }
     return {
       ok: true,
@@ -223,18 +235,22 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     };
   }
 
+  /** Instance ids whose workflow is being created right now. */
+  private readonly starting = new Set<string>();
+
   /** The report in flight, if its workflow still is. A state left "running"
    *  by a workflow that is gone does not block the next report. */
   private async runningReport(): Promise<ActiveReport | null> {
     const active = this.state.activeReport;
     if (active?.status !== "running") return null;
+    // Claimed a moment ago: its workflow is being created, not stuck.
+    if (this.starting.has(active.instanceId)) return active;
     try {
       const s = await this.getWorkflowStatus("SHIFT_REPORT", active.instanceId);
       if (!TERMINAL_STATUSES.includes(s.status)) return active;
     } catch {
       // Not found: nothing is running under that id.
     }
-    this.setState({ ...this.state, activeReport: null });
     return null;
   }
 

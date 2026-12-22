@@ -155,6 +155,31 @@ describe("start_shift_report (criterion 14)", () => {
     expect(fake.runWorkflow).toHaveBeenCalledTimes(2);
   });
 
+  it("two parallel calls start exactly one workflow and share its id", async () => {
+    const { agent, fake } = make();
+    const [a, b] = (await Promise.all([
+      agent.startShiftReport("previous_shift"),
+      agent.startShiftReport("previous_shift"),
+    ])) as { instance_id: string; already_running?: boolean }[];
+    expect(fake.runWorkflow).toHaveBeenCalledTimes(1);
+    expect(a.instance_id).toBe(b.instance_id);
+    expect([a.already_running, b.already_running].filter(Boolean)).toHaveLength(
+      1,
+    );
+  });
+
+  it("parallel calls over a stuck state still start only one", async () => {
+    const { agent, fake } = make();
+    await agent.startShiftReport("previous_shift");
+    fake.getWorkflowStatus.mockRejectedValue(new Error("not found"));
+    const rs = (await Promise.all([
+      agent.startShiftReport("previous_shift"),
+      agent.startShiftReport("previous_shift"),
+    ])) as { instance_id: string }[];
+    expect(fake.runWorkflow).toHaveBeenCalledTimes(2);
+    expect(rs[0].instance_id).toBe(rs[1].instance_id);
+  });
+
   it("clears the state and says so when the workflow cannot start", async () => {
     const { agent, fake } = make();
     fake.runWorkflow.mockRejectedValueOnce(new Error("no binding"));

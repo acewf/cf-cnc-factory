@@ -98,7 +98,19 @@ describe("workflow shape (criterion 14)", () => {
   it("runs the six steps in order, each asking the agent, and reports each", async () => {
     const t = make();
     const out = await t.go();
-    expect(t.names).toEqual([...REPORT_STEPS.map((s) => s.id)]);
+    // The internal `budget` step sits before `narrative` and has no progress.
+    expect(t.names).toEqual([
+      "collect-oee",
+      "wear-trends",
+      "downtime",
+      "budget",
+      "narrative",
+      "save-report",
+      "schedule-follow-up",
+    ]);
+    expect(t.names.filter((n) => n !== "budget")).toEqual(
+      REPORT_STEPS.map((s) => s.id),
+    );
     expect(t.agent.reportOee).toHaveBeenCalledWith("previous_shift");
     expect(t.agent.reportWear).toHaveBeenCalledWith();
     expect(t.agent.reportDowntime).toHaveBeenCalledWith("previous_shift");
@@ -179,6 +191,18 @@ describe("narrative step (criterion 15)", () => {
       { text: null, reason: "quota" },
       "wf-1",
     );
+  });
+
+  it("retries of the narrative step do not take more budget", async () => {
+    const t = make({
+      ai: () => {
+        throw new Error("model down");
+      },
+    });
+    await t.go();
+    expect(t.attempts.narrative).toBe(3);
+    expect(t.run).toHaveBeenCalledTimes(3);
+    expect(t.take).toHaveBeenCalledTimes(1);
   });
 
   it("a step that throws after its retries still completes the report", async () => {
