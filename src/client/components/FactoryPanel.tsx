@@ -22,6 +22,13 @@ function Section({
   );
 }
 
+/** The chip on a machine card: accelerating wear, else due (not already prewarn). */
+function toolFlag(tool: NonNullable<Snapshot["machines"][number]["tool"]>) {
+  if (tool.accelerating) return "accelerating";
+  if (tool.due && tool.life_state !== "prewarn") return "due";
+  return null;
+}
+
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -130,6 +137,14 @@ export function FactoryPanel({
                   T{String(m.tool.tool_number).padStart(2, "0")}{" "}
                   {m.tool.life_state}
                   {m.tool.eta_local ? ` · limit about ${m.tool.eta_local}` : ""}
+                  {toolFlag(m.tool) && (
+                    <span
+                      data-flag={toolFlag(m.tool)}
+                      className="ml-2 hidden rounded-full bg-qc-amber-dim px-2 text-qc-amber data-[flag=accelerating]:inline data-[flag=due]:inline"
+                    >
+                      {toolFlag(m.tool)}
+                    </span>
+                  )}
                 </p>
               )}
             </li>

@@ -79,3 +79,15 @@ Done: the lockfile had been rebuilt with a newer npm than CI uses; it was rebuil
 Implement phase 3 of the spec: the ShiftReportWorkflow (six durable steps that call the agent for every computation, an LLM narrative with retries and a grounded-or-template fallback), starting it from the chat tool, progress shown in the UI, reports stored in the agent's SQLite table, and a scheduled follow-up message; plus a runtime test that runs the real Workflow and Agent without a Cloudflare login.
 
 Done: the workflow, the agent's report methods, callbacks and follow-up, the progress panel and the `workflows` binding, with unit tests and a Workers-runtime test that runs the real Agent and Workflow end to end (template narrative, stored report, follow-up message) with no login.
+
+## 2026-12-22 — Assistant → review sub-agent, phase 3 (summary)
+
+Review the phase 3 pull request against the spec, again on the real SDK and Workflows runtime: that the workflow steps only coordinate and the agent computes, that no browser path can start a report, idempotent saves and messages, the follow-up rules, the runtime test, and the test-runner upgrade. A second prompt asked it to check the two fixes.
+
+Done: approved; two small issues fixed before merge (two reports could start from one model step; each narrative retry charged the daily budget again).
+
+## 2026-12-22 — Assistant → implementation sub-agent, phase 4 (summary)
+
+Write the README for reviewers (the domain in three lines, the four requirements mapped to files, architecture, example prompts with expected answers, demo access, limitations, local development and the owner's deploy steps, AI disclosure), take a UI screenshot from a local run, and bring this file up to date. The live deploy and the validated-prompts runs wait for the owner's Cloudflare login.
+
+Done: README with the requirement map, architecture, example prompts, an empty validated-prompts table, demo access, limitations and deploy steps, plus a UI screenshot (`docs/screenshot.png`) and this file brought up to date; the live deploy and prompt runs are still the owner's.

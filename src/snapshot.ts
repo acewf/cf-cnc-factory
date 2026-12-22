@@ -21,6 +21,8 @@ export interface MachineCard {
     life_state: string;
     eta_local: string | null;
     est_parts_to_limit: number | null;
+    accelerating: boolean;
+    due: boolean;
   } | null;
   alert_count: number;
 }
@@ -77,6 +79,8 @@ export function buildSnapshot(
               life_state: soonest.life_state,
               eta_local: soonest.eta_local,
               est_parts_to_limit: soonest.est_parts_to_limit,
+              accelerating: soonest.accelerating,
+              due: soonest.due,
             }
           : null,
         alert_count: alerts.filter((a) => a.source.startsWith(`${d.id}/`))

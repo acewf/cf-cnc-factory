@@ -25,5 +25,14 @@ describe("buildSnapshot", () => {
     expect(by["cnc-02"].tool?.tool_number).toBe(3);
     expect(by["cnc-05"].program).toBe(5002);
     expect(by["cnc-03"].oee).toBeCloseTo(0.638, 2);
+    expect(by["cnc-03"].tool).toMatchObject({
+      tool_number: 5,
+      accelerating: true,
+      due: true,
+    });
+    expect(by["cnc-01"].tool).toMatchObject({
+      accelerating: false,
+      due: false,
+    });
   });
 });
