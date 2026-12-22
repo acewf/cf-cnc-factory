@@ -149,3 +149,36 @@ export function screenFrame(
   }
   return { action: "pass" };
 }
+
+/** The messages of a chat request frame that `rewriteChatRequest` built. */
+export function chatMessagesOf(frame: string): unknown[] {
+  const parsed = JSON.parse(frame) as { init: { body: string } };
+  return (JSON.parse(parsed.init.body) as { messages: unknown[] }).messages;
+}
+
+/** A fixed assistant reply as the frames ai-chat streams for a turn (shape
+ *  from agents/chat react.js: each `body` is one UI message chunk, the last
+ *  frame is empty with `done`). Nothing is stored; the client shows it. */
+export function replyFrames(requestId: string, text: string): string[] {
+  const part = crypto.randomUUID();
+  const chunks = [
+    { type: "start", messageId: crypto.randomUUID() },
+    { type: "start-step" },
+    { type: "text-start", id: part },
+    { type: "text-delta", id: part, delta: text },
+    { type: "text-end", id: part },
+    { type: "finish-step" },
+    { type: "finish" },
+  ];
+  const frame = (body: string, done: boolean) =>
+    JSON.stringify({
+      type: "cf_agent_use_chat_response",
+      id: requestId,
+      body,
+      done,
+    });
+  return [
+    ...chunks.map((c) => frame(JSON.stringify(c), false)),
+    frame("", true),
+  ];
+}

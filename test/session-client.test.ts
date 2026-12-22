@@ -36,9 +36,12 @@ describe("obtainSession", () => {
     }
   });
   it("throws a readable error when none is issued", async () => {
-    await expect(obtainSession(answer(429), store())).rejects.toThrow(
-      /Too many/,
-    );
+    await expect(
+      obtainSession(answer(429, { error: "network_limit" }), store()),
+    ).rejects.toThrow(/Too many/);
+    await expect(
+      obtainSession(answer(429, { error: "daily_limit" }), store()),
+    ).rejects.toThrow(/issued its sessions for today.*00:00 UTC/);
     await expect(obtainSession(answer(503), store())).rejects.toThrow(
       /Could not/,
     );

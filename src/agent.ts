@@ -13,7 +13,14 @@ import {
 } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
 import { normalizeAiBinding } from "./ai-binding";
-import { CHAT_GAP_MS, takeToken, screenFrame, type Bucket } from "./frames";
+import {
+  CHAT_GAP_MS,
+  chatMessagesOf,
+  replyFrames,
+  screenFrame,
+  takeToken,
+  type Bucket,
+} from "./frames";
 import { clientsOfName } from "./session-token";
 import { deviceContext } from "./device-filter";
 import { FACTORY, FACTORY_NOW } from "./data";
@@ -52,6 +59,7 @@ import {
   recentMessages,
   sanitizeMessages,
   SESSION_TURN_LIMIT_DEFAULT,
+  slidingWindow,
 } from "./guards";
 import { routeIntent, stepPolicy } from "./intent";
 import { MODEL } from "./model";
@@ -78,6 +86,11 @@ const IDLE_DAYS = 2;
 /** A session that has not answered one turn by then is deleted. */
 const EMPTY_SESSION_TTL_S = 3600;
 const MAX_SOCKETS = 3;
+/** A turn that has not ended after this long no longer blocks the next. */
+const TURN_TIMEOUT_MS = 120_000;
+/** CHAT_RATE's own limit (wrangler.jsonc), checked here without spending it. */
+const CHAT_RATE_LIMIT = 6;
+const CHAT_RATE_WINDOW_MS = 60_000;
 const HISTORY_MESSAGES = 10;
 
 interface FollowUpPayload {
@@ -100,62 +113,152 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
 
   /** One frame bucket for the whole session, however many sockets it has. */
   private frameBucket: Bucket | undefined;
-  private turnRunning = false;
+  /** When the running turn began; null when none runs. */
+  private turnSince: number | null = null;
   private lastChatAt = 0;
+  private acceptedAt: number[] = [];
+  private socketOrder: string[] = [];
   private snapshotCache: { version: number; snapshot: Snapshot } | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // At most MAX_SOCKETS open sockets per session.
+    // At most MAX_SOCKETS open sockets per session: the oldest makes room.
     const connect = this.onConnect.bind(this);
     this.onConnect = async (connection, connectCtx) => {
-      if ([...this.getConnections()].length > MAX_SOCKETS) {
-        connection.close(1008, "Too many connections");
-        return;
+      try {
+        this.makeRoomFor(connection);
+        return await connect(connection, connectCtx);
+      } catch (e) {
+        // partyserver would send the stack trace to the client; say nothing.
+        console.error("connect failed", e);
+        connection.close(1011, "Internal error");
       }
-      return connect(connection, connectCtx);
     };
     // Outside ai-chat's own onMessage (which persists a client's history
     // before any guard runs): every frame is screened before it gets there.
     const inner = this.onMessage.bind(this);
-    this.onMessage = async (connection, message) => {
-      const now = Date.now();
-      const taken = takeToken(this.frameBucket, now);
-      this.frameBucket = taken.bucket;
-      if (!taken.ok) {
-        connection.close(1008, "Too many messages");
+    this.onMessage = (connection, message) =>
+      this.screenMessage(inner, connection, message);
+  }
+
+  /** Close the oldest sockets so that, with `connection`, at most
+   *  MAX_SOCKETS stay open. */
+  private makeRoomFor(connection: Connection) {
+    const live = [...this.getConnections()];
+    const ids = live.map((c) => c.id);
+    const known = this.socketOrder.filter((id) => ids.includes(id));
+    const order = [
+      ...known,
+      ...ids.filter((id) => id !== connection.id && !known.includes(id)),
+      connection.id,
+    ];
+    const excess = Math.max(0, order.length - MAX_SOCKETS);
+    for (const id of order.slice(0, excess)) {
+      live.find((c) => c.id === id)?.close(1008, "Replaced by a newer socket");
+    }
+    this.socketOrder = order.slice(excess);
+  }
+
+  private async screenMessage(
+    inner: FactoryAgent["onMessage"],
+    connection: Connection,
+    message: Parameters<FactoryAgent["onMessage"]>[1],
+  ) {
+    const now = Date.now();
+    const taken = takeToken(this.frameBucket, now);
+    this.frameBucket = taken.bucket;
+    if (!taken.ok) {
+      connection.close(1008, "Too many messages");
+      return;
+    }
+    const decision = screenFrame(message, this.messages);
+    if (decision.action === "close") {
+      connection.close(decision.code, decision.reason);
+      return;
+    }
+    if (decision.action === "drop") return;
+    const frame = decision.message ?? message;
+    if (!decision.chat) return inner(connection, frame);
+
+    // One turn at a time, and not twice within CHAT_GAP_MS. A dropped
+    // request is settled with ai-chat's own "skipped request" frame, then
+    // the client's history is reset to the stored one so its message does
+    // not stay behind (as ai-chat's _rollbackDroppedSubmit does).
+    const busy =
+      this.turnSince !== null && now - this.turnSince < TURN_TIMEOUT_MS;
+    if (busy || now - this.lastChatAt < CHAT_GAP_MS) {
+      connection.send(
+        JSON.stringify({
+          type: "cf_agent_use_chat_response",
+          id: decision.chat.id,
+          body: "",
+          done: true,
+        }),
+      );
+      connection.send(
+        JSON.stringify({
+          type: "cf_agent_chat_messages",
+          messages: this.messages,
+        }),
+      );
+      return;
+    }
+    this.turnSince = now;
+    this.lastChatAt = now;
+    try {
+      // The cheap guards, before ai-chat stores the request: a refused turn
+      // is answered here, writes nothing, and spends nothing.
+      // A chat request was rewritten to a string by screenFrame.
+      const reply = await this.preflight(frame as string, now);
+      if (reply) {
+        for (const f of replyFrames(decision.chat.id, reply))
+          connection.send(f);
         return;
       }
-      const decision = screenFrame(message, this.messages);
-      if (decision.action === "close") {
-        connection.close(decision.code, decision.reason);
-        return;
-      }
-      if (decision.action === "drop") return;
-      const frame = decision.message ?? message;
-      if (!decision.chat) return inner(connection, frame);
-      // One turn at a time, and not twice within CHAT_GAP_MS: ai-chat stores
-      // a request's messages before any guard looks at it. The refusal is
-      // ai-chat's own "skipped request" reply, which the client settles on.
-      if (this.turnRunning || now - this.lastChatAt < CHAT_GAP_MS) {
-        connection.send(
-          JSON.stringify({
-            type: "cf_agent_use_chat_response",
-            id: decision.chat.id,
-            body: "",
-            done: true,
-          }),
-        );
-        return;
-      }
-      this.turnRunning = true;
-      this.lastChatAt = now;
-      try {
-        return await inner(connection, frame);
-      } finally {
-        this.turnRunning = false;
-      }
-    };
+      return await inner(connection, frame);
+    } finally {
+      this.turnSince = null;
+    }
+  }
+
+  /** The turn guards that need no spending: the same `guardTurn` that
+   *  onChatMessage runs, with a local rate window and a budget peek. The
+   *  reply text of the first one that refuses, else null. */
+  private async preflight(frame: string, now: number): Promise<string | null> {
+    const history = sanitizeMessages(chatMessagesOf(frame) as UIMessage[]);
+    const recent = recentMessages(history, HISTORY_MESSAGES);
+    const rate = slidingWindow(
+      this.acceptedAt,
+      now,
+      CHAT_RATE_LIMIT,
+      CHAT_RATE_WINDOW_MS,
+    );
+    const { client, coarse } = this.sessionClients();
+    const guard = await guardTurn({
+      lastUserText: lastUserText(history),
+      userMessageCount: this.turns(),
+      sessionLimit: numberVar(
+        this.env.SESSION_TURN_LIMIT,
+        SESSION_TURN_LIMIT_DEFAULT,
+      ),
+      contextChars: contextChars(recent),
+      rateAllowed: async () => rate.ok,
+      takeBudget: async () => {
+        try {
+          return await this.env.DemoBudget.getByName("global").peek(
+            client,
+            coarse,
+          );
+        } catch (e) {
+          // onChatMessage still takes the unit, and decides.
+          console.error("budget peek failed", e);
+          return { ok: true };
+        }
+      },
+    });
+    if (!guard.ok) return guard.reply;
+    this.acceptedAt = rate.times;
+    return null;
   }
 
   async onStart() {

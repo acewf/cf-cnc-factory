@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  chatMessagesOf,
   MAX_FRAME_CHARS,
+  replyFrames,
   rewriteChatRequest,
   screenFrame,
   takeToken,
@@ -207,5 +209,49 @@ describe("chat request rewrite", () => {
         }),
       ),
     ).toEqual({ action: "drop" });
+  });
+});
+
+describe("reply frames", () => {
+  it("are ai-chat's response frames for one request, ending in done", () => {
+    const frames = replyFrames("req-1", "Hello there").map(
+      (f) =>
+        JSON.parse(f) as {
+          type: string;
+          id: string;
+          body: string;
+          done: boolean;
+        },
+    );
+    expect(
+      frames.every(
+        (f) => f.type === "cf_agent_use_chat_response" && f.id === "req-1",
+      ),
+    ).toBe(true);
+    expect(frames.slice(0, -1).every((f) => !f.done)).toBe(true);
+    expect(frames.at(-1)).toMatchObject({ body: "", done: true });
+    const chunks = frames
+      .slice(0, -1)
+      .map((f) => JSON.parse(f.body) as { type: string; delta?: string });
+    expect(chunks.map((c) => c.type)).toEqual([
+      "start",
+      "start-step",
+      "text-start",
+      "text-delta",
+      "text-end",
+      "finish-step",
+      "finish",
+    ]);
+    expect(chunks[3].delta).toBe("Hello there");
+  });
+});
+
+describe("chatMessagesOf", () => {
+  it("reads the messages back out of a rewritten request", () => {
+    const frame = rewriteChatRequest(
+      JSON.parse(request([msg("c9", "user", "hi")])),
+      [msg("s1", "user", "earlier")],
+    ) as string;
+    expect(chatMessagesOf(frame)).toHaveLength(2);
   });
 });

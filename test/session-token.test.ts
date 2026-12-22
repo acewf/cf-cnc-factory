@@ -50,10 +50,10 @@ describe("session names", () => {
     expect(await v("3f2b8a4e-5c1d-4e7a-9b6f-0a1b2c3d4e5f")).toBeNull();
     expect(await v("")).toBeNull();
   });
-  it("expire after 7 days, and are not from the future", async () => {
+  it("expire after 2 days, and are not from the future", async () => {
     const name = await mintSession(S, "aabbccddeeff", "aabbccddeeff", NOW);
-    expect(await verifySession(S, name, day(7))).not.toBeNull();
-    expect(await verifySession(S, name, day(8))).toBeNull();
+    expect(await verifySession(S, name, day(2))).not.toBeNull();
+    expect(await verifySession(S, name, day(3))).toBeNull();
     expect(await verifySession(S, name, day(-1))).not.toBeNull();
     expect(await verifySession(S, name, day(-2))).toBeNull();
   });

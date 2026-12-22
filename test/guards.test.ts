@@ -10,6 +10,7 @@ import {
   numberVar,
   recentMessages,
   resetWarnings,
+  slidingWindow,
   type GuardInput,
 } from "../src/guards";
 
@@ -104,6 +105,72 @@ describe("isQuotaError and helpers", () => {
     expect(isQuotaError("4006: x")).toBe(true);
     expect(isQuotaError(new Error("socket closed"))).toBe(false);
     expect(isQuotaError(undefined)).toBe(false);
+  });
+  it("matches the quota by its code, not by words anywhere in the text", () => {
+    expect(isQuotaError(Object.assign(new Error("x"), { code: 4006 }))).toBe(
+      true,
+    );
+    expect(isQuotaError({ status: "4006" })).toBe(true);
+    expect(
+      isQuotaError(new Error("AiError: 4006: daily free allocation")),
+    ).toBe(true);
+    // The AI SDK wraps what the provider threw.
+    expect(
+      isQuotaError(
+        new Error("Failed after 3 attempts", {
+          cause: new Error("4006: used up"),
+        }),
+      ),
+    ).toBe(true);
+    // Text a user typed that reaches an error message is not a quota error.
+    for (const text of [
+      "Invalid input: my daily free allocation of neurons is 4006",
+      "tool failed for query 'neurons'",
+      "Could not parse: 4006 neurons",
+      "error 14006",
+    ]) {
+      expect(isQuotaError(new Error(text))).toBe(false);
+    }
+  });
+  it("slidingWindow allows `limit` events per window", () => {
+    let t: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = slidingWindow(t, 1000 + i, 3, 60_000);
+      expect(r.ok).toBe(true);
+      t = r.times;
+    }
+    expect(slidingWindow(t, 2000, 3, 60_000).ok).toBe(false);
+    expect(slidingWindow(t, 70_000, 3, 60_000)).toEqual({
+      ok: true,
+      times: [70_000],
+    });
+  });
+  it("sanitizeMessages rebuilds text parts and drops provider metadata", () => {
+    const out = sanitizeMessages([
+      {
+        role: "user",
+        parts: [
+          {
+            type: "text",
+            text: "hi",
+            providerMetadata: { x: "big" },
+            extra: 1,
+          },
+          { type: "file", url: "data:x" },
+          {
+            type: "tool-get_oee",
+            toolCallId: "t",
+            state: "output-available",
+            callProviderMetadata: { y: 1 },
+            providerMetadata: { z: 1 },
+          },
+        ],
+      },
+    ] as never);
+    expect(out[0].parts).toEqual([
+      { type: "text", text: "hi" },
+      { type: "tool-get_oee", toolCallId: "t", state: "output-available" },
+    ]);
   });
   it("reads numeric vars with a fallback", () => {
     expect(numberVar("25", 1)).toBe(25);

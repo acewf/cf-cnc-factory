@@ -9,6 +9,7 @@ vi.mock("../src/workflow", () => ({ ShiftReportWorkflow: class {} }));
 import server from "../src/server";
 import { accessToken, ACCESS_COOKIE } from "../src/access";
 import { resetWarnings } from "../src/guards";
+import { SECURITY_HEADERS } from "../src/security-headers";
 import { clientHash, verifySession } from "../src/session-token";
 import { ALLOWED_ORIGINS, ORIGIN, SECRET, signedName } from "./session-fixture";
 
@@ -137,6 +138,31 @@ describe("origin allow-list", () => {
   });
 });
 
+describe("security headers and errors", () => {
+  it("are on every /api/* answer, errors included", async () => {
+    for (const res of [
+      await get("/api/health"),
+      await get("/api/access-status"),
+      await get("/api/access"),
+      await post("/api/session", {}, { Origin: "https://evil.example" }),
+    ]) {
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        expect(res.headers.get(k)).toBe(v);
+      }
+    }
+  });
+  it("hides an agent's stack trace behind a generic 500", async () => {
+    routeAgentRequest.mockResolvedValue(
+      new Response("Error: boom\n    at FactoryAgent.onStart (agent.ts:1)", {
+        status: 500,
+      }),
+    );
+    const res = await get(`/agents/factory-agent/${NAME}/get-messages`);
+    expect(res.status).toBe(500);
+    expect(await res.text()).toBe("Internal error");
+  });
+});
+
 describe("internal SDK headers", () => {
   it("are not forwarded to the agent router", async () => {
     await get(`/agents/factory-agent/${NAME}`, {
@@ -201,8 +227,24 @@ describe("POST /api/session", () => {
     expect(newSession).toHaveBeenCalledTimes(1);
   });
   it("answers 429 when the network's daily sessions are used", async () => {
-    newSession.mockReturnValue({ ok: false });
-    expect((await post("/api/session", {})).status).toBe(429);
+    newSession.mockReturnValue({ ok: false, reason: "client" });
+    const res = await post("/api/session", {});
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "network_limit" });
+  });
+  it("says so apart when the demo's day cap is what refused", async () => {
+    newSession.mockReturnValue({ ok: false, reason: "global" });
+    const res = await post("/api/session", {});
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "daily_limit" });
+  });
+  it("still hands back a stored name when the day's cap is used up", async () => {
+    newSession.mockReturnValue({ ok: false, reason: "global" });
+    expect(
+      await (await post("/api/session", { session: NAME })).json(),
+    ).toEqual({
+      session: NAME,
+    });
   });
   it("fails closed without SESSION_SECRET", async () => {
     const res = await post(
