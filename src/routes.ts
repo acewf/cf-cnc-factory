@@ -12,6 +12,9 @@ export function classifyRequest(url: string | URL): { kind: RouteKind } {
   if (pathname === "/api/health") return { kind: "health" };
   if (pathname === "/api/access-status") return { kind: "access-status" };
   if (pathname === "/api/access") return { kind: "access" };
-  if (AGENT_PATH.test(pathname)) return { kind: "agent" };
+  // A /sub/<class>/<name> tail would address a sub-agent facet: never offered.
+  if (AGENT_PATH.test(pathname) && !/\/sub(\/|$)/.test(pathname)) {
+    return { kind: "agent" };
+  }
   return { kind: "reject" };
 }

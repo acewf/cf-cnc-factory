@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUDGET_TEXT,
+  contextChars,
+  MAX_CONTEXT_CHARS,
+  sanitizeMessages,
   failOpenLimit,
   guardTurn,
   isQuotaError,
@@ -115,5 +118,68 @@ describe("isQuotaError and helpers", () => {
     expect(recentMessages(m, 10).map((x) => x.i)).toEqual([0, 1, 2, 3, 4]);
     expect(recentMessages(m, 1).map((x) => x.i)).toEqual([4]);
     expect(recentMessages([{ role: "assistant" }], 3)).toEqual([]);
+  });
+});
+
+describe("history sanitising", () => {
+  const text = (role: string, t: string) => ({
+    role,
+    parts: [{ type: "text", text: t }],
+  });
+  it("keeps user and assistant text and tool parts only", () => {
+    const out = sanitizeMessages([
+      text("system", "x"),
+      {
+        role: "assistant",
+        parts: [
+          { type: "text", text: "a" },
+          { type: "file" },
+          { type: "reasoning", text: "r" },
+          { type: "tool-get_oee", input: {}, output: { ok: 1 } },
+          { type: "tool-get_oee", output: "z".repeat(4000) },
+        ],
+      },
+      { role: "user", parts: [{ type: "file" }] },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].parts!.map((p) => p.type)).toEqual(["text", "tool-get_oee"]);
+  });
+  it("measures a whole tool part: errorText counts too", () => {
+    const forged = {
+      type: "tool-get_oee",
+      state: "output-error",
+      input: {},
+      errorText: "y".repeat(60_000),
+    };
+    const msgs = [
+      text("user", "short"),
+      { role: "assistant", parts: [forged] },
+    ];
+    expect(contextChars(msgs)).toBeGreaterThan(MAX_CONTEXT_CHARS);
+    expect(sanitizeMessages(msgs)).toHaveLength(1);
+  });
+  it("counts text everywhere and tool parts of the last two messages", () => {
+    const big = { type: "tool-x", output: "z".repeat(2000) };
+    const msgs = [
+      { role: "assistant", parts: [big] },
+      text("user", "abc"),
+      { role: "assistant", parts: [big, { type: "text", text: "de" }] },
+    ];
+    expect(contextChars(msgs)).toBe(3 + 2 + JSON.stringify(big).length);
+  });
+  it("guardTurn refuses an oversized context before the rate limit and budget", async () => {
+    const r = await guardTurn({
+      lastUserText: "hi",
+      userMessageCount: 0,
+      sessionLimit: 20,
+      contextChars: MAX_CONTEXT_CHARS + 1,
+      rateAllowed: async () => {
+        throw new Error("not reached");
+      },
+      takeBudget: async () => {
+        throw new Error("not reached");
+      },
+    });
+    expect(r).toMatchObject({ ok: false, reason: "context_too_large" });
   });
 });

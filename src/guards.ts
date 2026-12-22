@@ -6,12 +6,19 @@ export const DAILY_CHAT_TURNS_DEFAULT = 25;
 export const SESSION_TURN_LIMIT_DEFAULT = 20;
 export const FOLLOW_UP_DELAY_DEFAULT_S = 120;
 
+/** Most characters (text plus kept tool results) the model is sent. */
+export const MAX_CONTEXT_CHARS = 12_000;
+/** A tool part bigger than a tool can legitimately return is not ours. */
+const MAX_TOOL_PART_CHARS = 3000;
+
 export const BUDGET_TEXT =
   "The demo's AI allowance for today is used up (it runs on Cloudflare's free plan). It resets at 00:00 UTC.";
 export const QUOTA_TEXT = BUDGET_TEXT;
 export const TOO_LONG_TEXT = `That message is over ${MAX_USER_CHARS} characters. Please shorten it.`;
 export const SESSION_LIMIT_TEXT =
   "This demo session has reached its message limit. Use Reset demo to start a new one.";
+export const CONTEXT_TEXT =
+  "This conversation is too long for the demo. Use Reset demo to start a new one.";
 export const RATE_TEXT =
   "You are sending messages too fast. Please wait a minute and try again.";
 
@@ -25,17 +32,24 @@ export type GuardResult =
   | { ok: true }
   | {
       ok: false;
-      reason: "too_long" | "session_limit" | "rate_limited" | "budget";
+      reason:
+        | "too_long"
+        | "context_too_large"
+        | "session_limit"
+        | "rate_limited"
+        | "budget";
       reply: string;
     };
 
 export interface GuardInput {
   lastUserText: string;
-  /** User messages already in the session, NOT counting the one being
-   *  answered (AIChatAgent has appended it already, so P2 passes count - 1):
-   *  turn 20 is allowed and turn 21 refused at a limit of 20. */
+  /** Turns already answered in the session, NOT counting this one: turn 20
+   *  is allowed and turn 21 refused at a limit of 20. The agent keeps this
+   *  count server-side, since a client can clear or forge the history. */
   userMessageCount: number;
   sessionLimit: number;
+  /** Characters the model would be sent (see `contextChars`). */
+  contextChars?: number;
   /** true when CHAT_RATE allows the turn (fail open upstream) */
   rateAllowed: () => Promise<boolean>;
   /** DemoBudget.take(); called last so a refused turn never spends allowance */
@@ -45,6 +59,9 @@ export interface GuardInput {
 export async function guardTurn(input: GuardInput): Promise<GuardResult> {
   if (input.lastUserText.length > MAX_USER_CHARS) {
     return { ok: false, reason: "too_long", reply: TOO_LONG_TEXT };
+  }
+  if ((input.contextChars ?? 0) > MAX_CONTEXT_CHARS) {
+    return { ok: false, reason: "context_too_large", reply: CONTEXT_TEXT };
   }
   if (input.userMessageCount >= input.sessionLimit) {
     return { ok: false, reason: "session_limit", reply: SESSION_LIMIT_TEXT };
@@ -137,4 +154,54 @@ export function recentMessages<T extends { role: string }>(
   const tail = messages.slice(-n);
   const first = tail.findIndex((m) => m.role === "user");
   return first < 0 ? [] : tail.slice(first);
+}
+
+interface AnyPart {
+  type: string;
+  text?: string;
+  input?: unknown;
+  output?: unknown;
+}
+interface AnyMessage {
+  role: string;
+  parts?: AnyPart[];
+}
+
+const isToolPart = (p: AnyPart) =>
+  p.type.startsWith("tool-") || p.type === "dynamic-tool";
+
+const jsonLength = (v: unknown) =>
+  v === undefined ? 0 : JSON.stringify(v).length;
+
+/** What of the stored history may reach the model: user and assistant
+ *  messages, with text and tool parts only (a client can send any part), and
+ *  no tool part bigger than a tool result can be. */
+export function sanitizeMessages<T extends AnyMessage>(
+  messages: readonly T[],
+): T[] {
+  const out: T[] = [];
+  for (const m of messages) {
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    const parts = (m.parts ?? []).filter(
+      (p) =>
+        p.type === "text" ||
+        (isToolPart(p) && jsonLength(p) <= MAX_TOOL_PART_CHARS),
+    );
+    if (parts.length) out.push({ ...m, parts });
+  }
+  return out;
+}
+
+/** Characters in a slice: every text part, and the tool parts of its last two
+ *  messages (older ones are pruned before the model call). */
+export function contextChars(messages: readonly AnyMessage[]): number {
+  let n = 0;
+  messages.forEach((m, i) => {
+    const recent = i >= messages.length - 2;
+    for (const p of m.parts ?? []) {
+      if (p.type === "text") n += (p.text ?? "").length;
+      else if (recent && isToolPart(p)) n += jsonLength(p);
+    }
+  });
+  return n;
 }

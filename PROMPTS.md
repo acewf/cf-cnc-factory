@@ -49,3 +49,15 @@ Done: created this private repo with this file as its first commit; phase 1 (sca
 Implement phase 1 of the spec: scaffold from cloudflare/agents-starter (trimmed: no MCP, attachments or client tools), ESLint 9 with the Tailwind-first style rule, Prettier and CI; the seeded synthetic-factory generator and its committed JSON; the pure domain code (shift calendar, interval spans, OEE, six big losses, stops, wear and parts-to-limit, measurements, alerts, report parts), the system prompt, intent routing, guards, routes and access helpers; and their unit tests pinned to the spec's expected answers.
 
 Done: scaffold, tooling and CI; seeded generator with the committed factory.json; the pure domain modules, prompt, intent, guards, routes, access and budget logic with 93 passing unit tests pinned to the spec's figures.
+
+## 2026-12-22 — Assistant → review sub-agent, phase 1 (summary)
+
+Review the phase 1 pull request against the spec: re-check the ported OEE, stop/loss and parts-to-limit arithmetic against the Undrd definitions, that the tests assert the spec's literal expected answers, determinism of the generator, and that nothing private, secret or AI-attributed landed in the repo. Judge each deviation the implementer declared. A second prompt asked it to re-review the fixes.
+
+Done: one blocker (a machine with no OEE was dropped from the six-big-losses) and four small findings; all fixed in a second commit, then approved and merged.
+
+## 2026-12-22 — Assistant → implementation sub-agent, phase 2 (summary)
+
+Implement phase 2 of the spec: the FactoryAgent Durable Object (an AIChatAgent running Llama 3.3 with intent-routed tools, a forced first tool call, guards and a daily AI budget), the ten tools over the pure domain code, the DemoBudget Durable Object, the Worker routing with per-visitor sessions, rate limits and an optional passcode gate, and the React chat UI with example prompts, a factory panel, notes and a reset button.
+
+Done: the agent, tools, DemoBudget, Worker routing with the passcode gate, wrangler bindings and the chat UI, with 150 passing unit tests (agent, tools, server and client helpers) and a successful build that keeps the `FactoryAgent` class name; the shift-report tool answers "not available yet" until phase 3.
