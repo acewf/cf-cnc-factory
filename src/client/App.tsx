@@ -8,17 +8,7 @@ import { AccessGate } from "./components/AccessGate";
 import { Chat } from "./components/Chat";
 import { FactoryPanel } from "./components/FactoryPanel";
 import { Toast } from "./components/Toast";
-
-const SESSION_KEY = "cnc-session";
-
-function loadSession(): string {
-  let id = localStorage.getItem(SESSION_KEY);
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem(SESSION_KEY, id);
-  }
-  return id;
-}
+import { obtainSession } from "./session";
 
 function Session({ sessionId }: { sessionId: string }) {
   const [state, setState] = useState<FactoryState>();
@@ -92,8 +82,19 @@ function Session({ sessionId }: { sessionId: string }) {
 type Access = "loading" | "needed" | "granted";
 
 export function App() {
-  const [sessionId, setSessionId] = useState(loadSession);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>("loading");
+
+  const startSession = useCallback(async (fresh: boolean) => {
+    setSessionError(null);
+    try {
+      setSessionId(await obtainSession(fetch, localStorage, fresh));
+    } catch (e) {
+      setSessionId(null);
+      setSessionError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
 
   const checkAccess = useCallback(async () => {
     try {
@@ -107,11 +108,13 @@ export function App() {
   useEffect(() => {
     void checkAccess();
   }, [checkAccess]);
+  useEffect(() => {
+    if (access === "granted") void startSession(false);
+  }, [access, startSession]);
 
   function reset() {
-    const id = crypto.randomUUID();
-    localStorage.setItem(SESSION_KEY, id);
-    setSessionId(id);
+    setSessionId(null);
+    void startSession(true);
   }
 
   return (
@@ -136,8 +139,12 @@ export function App() {
       </header>
       {access === "needed" ? (
         <AccessGate onGranted={() => void checkAccess()} />
-      ) : access === "granted" ? (
+      ) : sessionId ? (
         <Session key={sessionId} sessionId={sessionId} />
+      ) : sessionError ? (
+        <p role="alert" className="m-6 text-sm text-bad">
+          {sessionError}
+        </p>
       ) : null}
     </div>
   );

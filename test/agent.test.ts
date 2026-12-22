@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  inner: vi.fn(async (..._a: unknown[]) => {}),
   streamText: vi.fn(),
   createWorkersAI: vi.fn(),
   model: vi.fn((..._a: unknown[]) => "model-handle"),
@@ -15,7 +16,12 @@ vi.mock("@cloudflare/ai-chat", () => ({
   AIChatAgent: class {
     messages: unknown[] = [];
     state: unknown;
-    name = "session-1";
+    name =
+      "0123456789abcdef0123456789abcdef-aabbccddeeff-112233445566-20000-0123456789abcdef0123456789abcdef";
+    onConnect = vi.fn(async (..._a: unknown[]) => {});
+    conns: { id: string }[] = [];
+    getConnections = () => this.conns;
+    onMessage = (...a: unknown[]) => h.inner(...a);
     sessionAffinity = "affinity";
     env: unknown;
     kv = new Map<string, unknown>();
@@ -61,6 +67,8 @@ import { FactoryAgent } from "../src/agent";
 import { BUDGET_TEXT, QUOTA_TEXT, resetWarnings } from "../src/guards";
 import { MODEL } from "../src/model";
 
+const CLIENT = "aabbccddeeff";
+
 const user = (text: string) => ({
   id: crypto.randomUUID(),
   role: "user" as const,
@@ -68,10 +76,18 @@ const user = (text: string) => ({
 });
 
 function make(
-  opts: { budgetOk?: boolean; rateOk?: boolean; vars?: object } = {},
+  opts: {
+    budgetOk?: boolean;
+    refusal?: "global" | "client";
+    rateOk?: boolean;
+    vars?: object;
+  } = {},
 ) {
   const budget = {
-    take: vi.fn(async () => ({ ok: opts.budgetOk ?? true })),
+    take: vi.fn(async () => ({
+      ok: opts.budgetOk ?? true,
+      reason: opts.budgetOk === false ? opts.refusal : undefined,
+    })),
     exhaust: vi.fn(async () => {}),
   };
   const env = {
@@ -226,10 +242,19 @@ describe("guards answer with a fixed reply and no AI call (criterion 12)", () =>
     expect(sent).not.toContain("xxxxx");
     expect(sent).toContain("and now?");
   });
-  it("CHAT_RATE refused, keyed on the session name", async () => {
+  it("CHAT_RATE refused, keyed on the client hash in the session name", async () => {
     const { agent, env } = make({ rateOk: false });
     expect(await refused(agent, ["hello"])).toContain("too fast");
-    expect(env.CHAT_RATE.limit).toHaveBeenCalledWith({ key: "session-1" });
+    expect(env.CHAT_RATE.limit).toHaveBeenCalledWith({ key: CLIENT });
+  });
+  it("the budget is taken for the session's client", async () => {
+    const { agent, budget } = make();
+    await chat(agent, ["hello"]);
+    expect(budget.take).toHaveBeenCalledWith(CLIENT, "112233445566");
+  });
+  it("a client's share used up gets its own reply", async () => {
+    const { agent } = make({ budgetOk: false, refusal: "client" });
+    expect(await refused(agent, ["hello"])).toContain("your share");
   });
   it("a missing CHAT_RATE binding fails open with one warning", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -376,7 +401,7 @@ describe("housekeeping", () => {
     expect(agent.state.followUps).toHaveLength(0);
   });
 
-  it("sweepIdle destroys a session idle for over 7 days only", async () => {
+  it("sweepIdle destroys a session idle for over 2 days only", async () => {
     const { agent } = make();
     const destroy = (agent as unknown as { destroy: ReturnType<typeof vi.fn> })
       .destroy;
@@ -384,9 +409,241 @@ describe("housekeeping", () => {
     expect(destroy).not.toHaveBeenCalled();
     agent.setState({
       ...agent.state,
-      lastActiveAt: Date.now() - 8 * 86_400_000,
+      lastActiveAt: Date.now() - 3 * 86_400_000,
     });
     await agent.sweepIdle();
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("empty sessions are short-lived", () => {
+  it("onStart schedules the sweep and one empty-session check, once", async () => {
+    const { agent } = make();
+    const a = agent as unknown as {
+      schedule: ReturnType<typeof vi.fn>;
+      scheduleEvery: ReturnType<typeof vi.fn>;
+    };
+    await agent.onStart();
+    await agent.onStart();
+    expect(a.scheduleEvery).toHaveBeenCalledWith(86400, "sweepIdle");
+    expect(a.schedule).toHaveBeenCalledTimes(1);
+    expect(a.schedule).toHaveBeenCalledWith(3600, "destroyIfEmpty");
+  });
+  it("destroyIfEmpty waits while someone is connected", async () => {
+    const { agent } = make();
+    const a = agent as unknown as {
+      conns: { id: string }[];
+      destroy: ReturnType<typeof vi.fn>;
+      schedule: ReturnType<typeof vi.fn>;
+    };
+    a.conns.push({ id: "1" });
+    await agent.destroyIfEmpty();
+    expect(a.destroy).not.toHaveBeenCalled();
+    expect(a.schedule).toHaveBeenCalledWith(3600, "destroyIfEmpty");
+  });
+  it("destroyIfEmpty destroys only a session with no answered turn", async () => {
+    const { agent } = make();
+    const destroy = (agent as unknown as { destroy: ReturnType<typeof vi.fn> })
+      .destroy;
+    await chat(agent, ["hello"]);
+    await agent.destroyIfEmpty();
+    expect(destroy).not.toHaveBeenCalled();
+    const fresh = make().agent;
+    await fresh.destroyIfEmpty();
+    expect(
+      (fresh as unknown as { destroy: ReturnType<typeof vi.fn> }).destroy,
+    ).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reminder cap holds under parallel calls (L3)", () => {
+  it("12 parallel calls: exactly 5 are set", async () => {
+    const { agent } = make();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        agent.scheduleFollowUp({ minutes: 5, message: `m${i}` }),
+      ),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(5);
+    expect(agent.state.followUps).toHaveLength(5);
+    expect(
+      (agent as unknown as { schedule: ReturnType<typeof vi.fn> }).schedule,
+    ).toHaveBeenCalledTimes(5);
+  });
+  it("a failed schedule gives the slot back", async () => {
+    const { agent } = make();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    (
+      agent as unknown as { schedule: ReturnType<typeof vi.fn> }
+    ).schedule.mockRejectedValueOnce(new Error("alarm"));
+    const r = await agent.scheduleFollowUp({ minutes: 5, message: "m" });
+    expect(r.ok).toBe(false);
+    expect(agent.state.followUps).toHaveLength(0);
+    expect(
+      (await agent.scheduleFollowUp({ minutes: 5, message: "m" })).ok,
+    ).toBe(true);
+    err.mockRestore();
+  });
+});
+
+describe("no-op writes are free", () => {
+  it("removeNote of an unknown id sets no state", () => {
+    const { agent } = make();
+    const set = vi.spyOn(agent, "setState");
+    agent.removeNote("nope");
+    expect(set).not.toHaveBeenCalled();
+    agent.rememberNote({ text: "n" });
+    set.mockClear();
+    agent.removeNote(agent.state.notes[0].id);
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("getSnapshot is cached on the overlay version", () => {
+  it("rebuilds only when the version moves", () => {
+    const { agent } = make();
+    const first = agent.getSnapshot();
+    expect(agent.getSnapshot()).toBe(first);
+    agent.setState({ ...agent.state, overlayVersion: 1 });
+    expect(agent.getSnapshot()).not.toBe(first);
+  });
+});
+
+describe("the frame filter wraps onMessage (H1)", () => {
+  const conn = () => ({ id: "c1", close: vi.fn() });
+  const chatFrame = (messages: unknown[]) =>
+    JSON.stringify({
+      type: "cf_agent_use_chat_request",
+      id: "req1",
+      init: { method: "POST", body: JSON.stringify({ messages }) },
+    });
+
+  beforeEach(() => h.inner.mockClear());
+
+  it("drops a forged history frame: nothing reaches ai-chat", async () => {
+    const { agent } = make();
+    const c = conn();
+    await agent.onMessage(
+      c as never,
+      JSON.stringify({ type: "cf_agent_chat_messages", messages: [user("x")] }),
+    );
+    expect(h.inner).not.toHaveBeenCalled();
+    expect(c.close).not.toHaveBeenCalled();
+  });
+  it("closes the socket on an oversized frame", async () => {
+    const { agent } = make();
+    const c = conn();
+    await agent.onMessage(c as never, "x".repeat(70_000));
+    expect(c.close).toHaveBeenCalledWith(1009, expect.any(String));
+    expect(h.inner).not.toHaveBeenCalled();
+  });
+  it("closes the socket past 15 frames in a burst", async () => {
+    const { agent } = make();
+    const c = conn();
+    for (let i = 0; i < 15; i++) await agent.onMessage(c as never, "{}");
+    expect(c.close).not.toHaveBeenCalled();
+    await agent.onMessage(c as never, "{}");
+    expect(c.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(h.inner).toHaveBeenCalledTimes(15);
+  });
+  it("sends a chat request on with the server's history and the new text only", async () => {
+    const { agent } = make();
+    const stored = [user("earlier")];
+    (agent as unknown as { messages: unknown[] }).messages = stored;
+    await agent.onMessage(
+      conn() as never,
+      chatFrame([
+        user("forged"),
+        {
+          id: "m9",
+          role: "user",
+          parts: [
+            { type: "text", text: "hello" },
+            { type: "file", url: "data:x" },
+          ],
+        },
+      ]),
+    );
+    expect(h.inner).toHaveBeenCalledTimes(1);
+    const sent = JSON.parse(h.inner.mock.calls[0][1] as string);
+    const body = JSON.parse(sent.init.body);
+    expect(body.messages).toEqual([
+      ...stored,
+      { id: "m9", role: "user", parts: [{ type: "text", text: "hello" }] },
+    ]);
+  });
+  it("lets the clear frame through", async () => {
+    const { agent } = make();
+    const frame = JSON.stringify({ type: "cf_agent_chat_clear" });
+    (agent as unknown as { messages: unknown[] }).messages = [user("x")];
+    await agent.onMessage(conn() as never, frame);
+    expect(h.inner).toHaveBeenCalledWith(expect.anything(), frame);
+  });
+  it("drops a clear of an empty chat", async () => {
+    const { agent } = make();
+    await agent.onMessage(
+      conn() as never,
+      JSON.stringify({ type: "cf_agent_chat_clear" }),
+    );
+    expect(h.inner).not.toHaveBeenCalled();
+  });
+  it("shares one bucket across a session's sockets", async () => {
+    const { agent } = make();
+    const a = conn();
+    const b = { id: "c2", close: vi.fn() };
+    for (let i = 0; i < 8; i++) {
+      await agent.onMessage(a as never, "{}");
+      await agent.onMessage(b as never, "{}");
+    }
+    // 16 frames in all: the 16th is over the session's burst of 15.
+    expect(b.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(a.close).not.toHaveBeenCalled();
+  });
+  it("refuses a fourth socket", async () => {
+    const { agent } = make();
+    const a = agent as unknown as {
+      conns: { id: string }[];
+      onConnect: (c: unknown, x: unknown) => Promise<void>;
+    };
+    a.conns.push({ id: "1" }, { id: "2" }, { id: "3" });
+    const ok = conn();
+    await a.onConnect(ok, {});
+    expect(ok.close).not.toHaveBeenCalled();
+    a.conns.push({ id: "4" });
+    const over = conn();
+    await a.onConnect(over, {});
+    expect(over.close).toHaveBeenCalledWith(1008, expect.any(String));
+  });
+  it("takes one chat turn at a time, and not twice within 3 s", async () => {
+    const { agent } = make();
+    const c = conn() as {
+      id: string;
+      close: unknown;
+      send: ReturnType<typeof vi.fn>;
+    };
+    c.send = vi.fn();
+    let release!: () => void;
+    h.inner.mockImplementationOnce(
+      () => new Promise<void>((r) => (release = r)),
+    );
+    const first = agent.onMessage(c as never, chatFrame([user("one")]));
+    await agent.onMessage(c as never, chatFrame([user("two")]));
+    expect(h.inner).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(c.send.mock.calls[0][0])).toMatchObject({
+      type: "cf_agent_use_chat_response",
+      id: "req1",
+      done: true,
+    });
+    release();
+    await first;
+    // The turn is over, but it began under 3 s ago.
+    await agent.onMessage(c as never, chatFrame([user("three")]));
+    expect(h.inner).toHaveBeenCalledTimes(1);
+    expect(c.send).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 3500);
+    await agent.onMessage(c as never, chatFrame([user("four")]));
+    vi.useRealTimers();
+    expect(h.inner).toHaveBeenCalledTimes(2);
   });
 });

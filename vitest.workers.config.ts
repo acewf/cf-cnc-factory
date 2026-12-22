@@ -13,7 +13,9 @@ export default defineConfig({
       main: "./src/server.ts",
       wrangler: { configPath: "./wrangler.test.jsonc" },
       // A short delay so the follow-up can be fired inside the test.
-      miniflare: { bindings: { FOLLOW_UP_DELAY_S: "1" } },
+      miniflare: {
+        bindings: { FOLLOW_UP_DELAY_S: "1", SESSION_SECRET: "workers-secret" },
+      },
     }),
   ],
   test: {

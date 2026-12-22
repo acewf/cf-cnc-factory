@@ -13,6 +13,8 @@ import {
 } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
 import { normalizeAiBinding } from "./ai-binding";
+import { CHAT_GAP_MS, takeToken, screenFrame, type Bucket } from "./frames";
+import { clientsOfName } from "./session-token";
 import { deviceContext } from "./device-filter";
 import { FACTORY, FACTORY_NOW } from "./data";
 import { resolvePeriod, PeriodError } from "./domain/calendar";
@@ -72,7 +74,10 @@ import {
 import { buildTools, type ToolHost } from "./tools";
 import type { NarrativeResult, ReportProgressMessage } from "./workflow";
 
-const IDLE_DAYS = 7;
+const IDLE_DAYS = 2;
+/** A session that has not answered one turn by then is deleted. */
+const EMPTY_SESSION_TTL_S = 3600;
+const MAX_SOCKETS = 3;
 const HISTORY_MESSAGES = 10;
 
 interface FollowUpPayload {
@@ -93,6 +98,66 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
   maxPersistedMessages = 80;
   initialState: FactoryState = initialState(Date.now());
 
+  /** One frame bucket for the whole session, however many sockets it has. */
+  private frameBucket: Bucket | undefined;
+  private turnRunning = false;
+  private lastChatAt = 0;
+  private snapshotCache: { version: number; snapshot: Snapshot } | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // At most MAX_SOCKETS open sockets per session.
+    const connect = this.onConnect.bind(this);
+    this.onConnect = async (connection, connectCtx) => {
+      if ([...this.getConnections()].length > MAX_SOCKETS) {
+        connection.close(1008, "Too many connections");
+        return;
+      }
+      return connect(connection, connectCtx);
+    };
+    // Outside ai-chat's own onMessage (which persists a client's history
+    // before any guard runs): every frame is screened before it gets there.
+    const inner = this.onMessage.bind(this);
+    this.onMessage = async (connection, message) => {
+      const now = Date.now();
+      const taken = takeToken(this.frameBucket, now);
+      this.frameBucket = taken.bucket;
+      if (!taken.ok) {
+        connection.close(1008, "Too many messages");
+        return;
+      }
+      const decision = screenFrame(message, this.messages);
+      if (decision.action === "close") {
+        connection.close(decision.code, decision.reason);
+        return;
+      }
+      if (decision.action === "drop") return;
+      const frame = decision.message ?? message;
+      if (!decision.chat) return inner(connection, frame);
+      // One turn at a time, and not twice within CHAT_GAP_MS: ai-chat stores
+      // a request's messages before any guard looks at it. The refusal is
+      // ai-chat's own "skipped request" reply, which the client settles on.
+      if (this.turnRunning || now - this.lastChatAt < CHAT_GAP_MS) {
+        connection.send(
+          JSON.stringify({
+            type: "cf_agent_use_chat_response",
+            id: decision.chat.id,
+            body: "",
+            done: true,
+          }),
+        );
+        return;
+      }
+      this.turnRunning = true;
+      this.lastChatAt = now;
+      try {
+        return await inner(connection, frame);
+      } finally {
+        this.turnRunning = false;
+      }
+    };
+  }
+
   async onStart() {
     void this.sql`CREATE TABLE IF NOT EXISTS classifications(
       device_id TEXT, stop_id INTEGER, reason_code TEXT NOT NULL, note TEXT, at INTEGER,
@@ -100,6 +165,28 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     void this.sql`CREATE TABLE IF NOT EXISTS reports(
       id TEXT PRIMARY KEY, shift_key TEXT, created_at INTEGER, json TEXT)`;
     await this.scheduleEvery(86400, "sweepIdle");
+    // Once: a session that never answers a turn is not kept.
+    const kv = this.ctx.storage.kv;
+    if (kv.get("empty-check") === undefined) {
+      kv.put("empty-check", Date.now());
+      await this.schedule(EMPTY_SESSION_TTL_S, "destroyIfEmpty");
+    }
+  }
+
+  async destroyIfEmpty() {
+    if (this.turns() > 0) return;
+    // Someone is looking at it: look again later.
+    if ([...this.getConnections()].length > 0) {
+      await this.schedule(EMPTY_SESSION_TTL_S, "destroyIfEmpty");
+      return;
+    }
+    await this.destroy();
+  }
+
+  /** The keyed hash of the network this session was issued to: the key of
+   *  its per-client share of the AI budget and of its chat rate limit. */
+  sessionClients(): { client: string; coarse: string } {
+    return clientsOfName(this.name) ?? { client: "unknown", coarse: "unknown" };
   }
 
   /** No sub-agent facets are offered; the Worker rejects /sub/ paths too. */
@@ -267,10 +354,8 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
     }
     const id = crypto.randomUUID();
     const delayS = input.minutes * 60;
-    await this.schedule<FollowUpPayload>(delayS, "userFollowUp", {
-      id,
-      message: input.message,
-    });
+    // The slot is claimed before the first await: calls of one model step
+    // run in parallel and would otherwise all pass the check above.
     this.setState({
       ...this.state,
       followUps: [
@@ -278,6 +363,23 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         { id, at: Date.now() + delayS * 1000, message: input.message },
       ],
     });
+    try {
+      await this.schedule<FollowUpPayload>(delayS, "userFollowUp", {
+        id,
+        message: input.message,
+      });
+    } catch (e) {
+      console.error("reminder was not scheduled", e);
+      this.setState({
+        ...this.state,
+        followUps: this.state.followUps.filter((f) => f.id !== id),
+      });
+      return {
+        ok: false,
+        error: "schedule_failed",
+        message: "The reminder could not be set; please try again.",
+      };
+    }
     return { ok: true, id, in_minutes: input.minutes };
   }
 
@@ -406,8 +508,16 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
       ),
       contextChars: contextChars(recent),
       rateAllowed: () =>
-        failOpenLimit("CHAT_RATE", this.env.CHAT_RATE, this.name),
-      takeBudget: () => this.env.DemoBudget.getByName("global").take(),
+        failOpenLimit(
+          "CHAT_RATE",
+          this.env.CHAT_RATE,
+          this.sessionClients().client,
+        ),
+      takeBudget: () =>
+        this.env.DemoBudget.getByName("global").take(
+          this.sessionClients().client,
+          this.sessionClients().coarse,
+        ),
     });
     if (!guard.ok) return staticReply(guard.reply);
     this.ctx.storage.kv.put("turns", this.turns() + 1);
@@ -460,11 +570,21 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
 
   @callable()
   getSnapshot(): Snapshot {
-    return buildSnapshot(FACTORY, this.overlay(), FACTORY_NOW);
+    // Costs ~30 ms of CPU and depends only on the overlay, whose version
+    // moves with every classification.
+    const version = this.state.overlayVersion;
+    if (this.snapshotCache?.version !== version) {
+      this.snapshotCache = {
+        version,
+        snapshot: buildSnapshot(FACTORY, this.overlay(), FACTORY_NOW),
+      };
+    }
+    return this.snapshotCache.snapshot;
   }
 
   @callable()
   removeNote(id: string) {
+    if (!this.state.notes.some((n) => n.id === id)) return;
     this.setState({
       ...this.state,
       notes: removeNote(this.state.notes, id),

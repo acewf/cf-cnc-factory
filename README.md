@@ -24,11 +24,12 @@ The rules the demo computes are in [`docs/DEFINITIONS.md`](docs/DEFINITIONS.md).
 ## Architecture
 
 ```
-browser (React, localStorage session UUID)
-   |  HTTPS + WebSocket  /agents/factory-agent/<uuid>
+browser (React, localStorage session name issued by POST /api/session)
+   |  HTTPS + WebSocket  /agents/factory-agent/<signed session name>
    v
 Worker  src/server.ts + src/routes.ts
-   routing, per-IP rate limit (CONNECT_RATE), optional passcode gate (src/access.ts)
+   routing, signed session names (src/session-token.ts), Origin allow-list, per-network
+   rate limit (CONNECT_RATE), optional passcode gate (src/access.ts)
    |
    v
 FactoryAgent Durable Object (one per browser session)  src/agent.ts
@@ -104,11 +105,16 @@ Not run yet: the live model needs the owner's Cloudflare account, so every cell 
 
 ## Demo access
 
-- **Open demo.** No sign-in. Each browser gets its own unguessable UUID session, so chats are private.
-- **Per-session limits.** At most 6 messages per 60 s (`CHAT_RATE`, keyed on the session), 20 answered chat turns per session (`SESSION_TURN_LIMIT`), counted on the server (clearing the chat does not reset it) and 1000 characters per message.
-- **Per-IP limit.** 30 requests per 60 s on `/agents/*`, HTTP and WebSocket upgrades (`CONNECT_RATE`, keyed on `CF-Connecting-IP`).
-- **Daily cap.** The `DemoBudget` Durable Object allows `DAILY_CHAT_TURNS` = 25 AI turns per UTC day on Workers Free. Report narratives count too, and the account's other Workers AI use shares the same allocation. Past the cap the chat says the allowance is used up and resets at 00:00 UTC, and reports use a template narrative.
-- **Passcode gate (off by default).** To turn it on, run `openssl rand -base64 18`, then `npx wrangler secret put DEMO_PASSCODE` and paste it; the UI then asks for it once. Rotating the secret signs everyone out; deleting it turns the gate off. Never commit it. `.dev.vars.example` holds an empty `DEMO_PASSCODE=`.
+- **Open demo.** No sign-in. The Worker issues each browser its own session name (`POST /api/session`), so chats are private.
+- **Signed session names.** A name is `<128-bit id>-<client hash>-</48 hash>-<issue day>-<signature>`, lower-case hex and digits; the signature is an HMAC under `SESSION_SECRET`, checked statelessly before a request reaches a Durable Object, so a name the Worker did not issue (a client-made UUID, `default`) is a 404 and creates nothing. A name older than 7 days is refused too, and the browser replaces it. The browser keeps its name in `localStorage`, has it re-checked at each load (a name that no longer verifies is replaced once) and asks for a new one on Reset demo. Each network gets `SESSIONS_PER_DAY` = 10 new sessions per UTC day, an IPv6 /48 `COARSE_SESSIONS_PER_DAY` = 30 across its /64s, and at most `SESSIONS_GLOBAL_PER_DAY` = 500 are issued in all (existing sessions keep working). With `SESSION_SECRET` unset the Worker refuses `/api/session` (503) and every agent route (404).
+- **Client hash.** The "client" is the IPv4 address or the IPv6 /64 in `CF-Connecting-IP`. Only a 48-bit keyed hash of it (HMAC under `SESSION_SECRET`) is stored or sent, inside the session name; no address is kept.
+- **Origin allow-list.** `ALLOWED_ORIGINS` (`https://demo.undrd.app`) must match the `Origin` of an agent WebSocket upgrade and of `POST /api/session` and `POST /api/access`; a missing `Origin` is refused. Plain GETs and static assets are not checked. Local dev: `.dev.vars` sets `ALLOWED_ORIGINS=http://localhost:*`.
+- **WebSocket frames.** Before `@cloudflare/ai-chat` sees a frame, `FactoryAgent` closes the socket on one over 64 KB (1009) or past the session-wide 30 frames a minute (burst 15, 1008; one bucket per session, not per socket), refuses a fourth open socket (1008), drops a chat request while a turn runs or within 3 s of the last one, drops a clear of an empty chat, drops `cf_agent_chat_messages`, `cf_agent_tool_result` and `cf_agent_tool_approval` (the UI sends none), and rewrites a chat request so its history is the server's stored history plus the one new user message, as plain text (`src/frames.ts`).
+- **Per-session limits.** At most 6 messages per 60 s (`CHAT_RATE`, keyed on the client hash, so extra sessions do not add to it), 20 answered chat turns per session (`SESSION_TURN_LIMIT`), counted on the server (clearing the chat does not reset it) and 1000 characters per message.
+- **Per-network limit.** 30 requests per 60 s on every `/api/*` and `/agents/*` route, HTTP and WebSocket upgrades (`CONNECT_RATE`, keyed on the client network).
+- **Daily cap.** The `DemoBudget` Durable Object allows `DAILY_CHAT_TURNS` = 25 AI turns per UTC day on Workers Free, of which one client may use `CLIENT_DAILY_TURNS` = 6 and one IPv6 /48 `COARSE_DAILY_TURNS` = 12. Report narratives count too, and the account's other Workers AI use shares the same allocation. Past the cap the chat says the allowance is used up and resets at 00:00 UTC, and reports use a template narrative.
+- **Short-lived sessions.** A session that has not answered one turn within an hour is deleted; an idle one after 2 days.
+- **Passcode gate (off by default).** To turn it on, run `openssl rand -base64 18`, then `npx wrangler secret put DEMO_PASSCODE` and paste it; the UI then asks for it once. The cookie is `__Host-cnc_access=<expiry>.<HMAC under SESSION_SECRET of a passcode-derived version and the expiry>`: HttpOnly, Secure, SameSite=Strict, valid 24 hours, so changing the passcode (or `SESSION_SECRET`) signs everyone out; deleting the passcode turns the gate off. The gate needs `SESSION_SECRET`. Never commit either. `.dev.vars.example` lists the local variables.
 
 ## Known limitations
 
@@ -132,6 +138,7 @@ npm run test:workers   # real Workflow and Agent in Miniflare, no login
 npm run smoke          # builds, runs the Worker under wrangler dev and probes it, no login
 npm run gen            # regenerate the factory data
 npm run check          # prettier, eslint, tsc
+cp .dev.vars.example .dev.vars   # then set SESSION_SECRET to any non-empty string
 npx wrangler login     # needed once for npm run dev
 npm run dev
 ```
@@ -142,7 +149,7 @@ npm run dev
 
 1. `npm ci`, then `npx wrangler login`, then `npx wrangler whoami`, and note the account.
 2. In that account's dashboard confirm: `undrd.app` is an active zone **in this same account**; no DNS record exists for `demo.undrd.app` (delete any CNAME or A record there); no Cloudflare Access application and no WAF custom rule covers `demo.undrd.app` or `*.undrd.app`.
-3. Optional: `npx wrangler secret put DEMO_PASSCODE` (gate on).
+3. Required: generate a session secret with `openssl rand -base64 32` and set it with `npx wrangler secret put SESSION_SECRET`. Without it the Worker refuses every agent route. Rotating it ends every session name and passcode cookie. Optional: `npx wrangler secret put DEMO_PASSCODE` (gate on).
 4. `npm run deploy`. Wrangler creates the Worker, the Durable Objects, the Workflow, and the custom domain with its DNS record and certificate. `workers_dev` is off, so there is no `*.workers.dev` URL.
 5. If the deploy fails:
    - **Zone "not owned":** the zone is in another account. Log in to that account and deploy from it, or temporarily remove `routes` and set `workers_dev: true` (the URL becomes `cf-cnc-factory.<subdomain>.workers.dev`).
