@@ -403,7 +403,7 @@ describe("summaries (the README 'Try it' answers)", () => {
     const s = await summary("get_tool_status", { device_id: "cnc-04" });
     expect(s).toContain("Mill 2 (cnc-04) T02 — part-count life, 190 parts");
     expect(s).toContain("Fri 18 Dec 07:42");
-    expect(s).toContain("No tool is accelerating.");
+    expect(s).toContain("No tool on Mill 2 (cnc-04) is accelerating.");
   });
   it("get_measurements unfiltered: counts by band and the failing reading first", async () => {
     const today = await summary("get_measurements", {
@@ -429,7 +429,9 @@ describe("summaries (the README 'Try it' answers)", () => {
     });
     // a filter on cnc-02 is dropped (no chat text means: applied as given)
     expect(s).not.toContain("inspect the part");
-    expect(s).toContain("None is out of tolerance.");
+    expect(s).toContain(
+      "None of Lathe 2 (cnc-02)'s readings is out of tolerance.",
+    );
   });
   it("summarizeMeasurements: a warn-only period names the newest warn", () => {
     const warn = {
@@ -557,5 +559,60 @@ describe("summaries (the README 'Try it' answers)", () => {
       stop_id: 99999,
     });
     expect(out.summary).toBeUndefined();
+  });
+});
+
+describe("summaries of one machine's result name the machine", () => {
+  const filtered = buildTools(makeHost(), "How is Mill 1 doing?");
+  const fleet = buildTools(makeHost(), "How is the plant doing?");
+  const call = async (
+    tools: ReturnType<typeof buildTools>,
+    name: keyof typeof TOOL_SPECS,
+    input: object,
+  ) => (await run(tools, name, input)).summary as string;
+  const cases: [keyof typeof TOOL_SPECS, object][] = [
+    ["get_oee", { device_id: "cnc-03" }],
+    ["get_losses", { period: "last_7_days", device_id: "cnc-03" }],
+    ["list_stops", { device_id: "cnc-03" }],
+    ["get_tool_status", { device_id: "cnc-03" }],
+    [
+      "get_measurements",
+      { period: "today", only_out_of_tolerance: false, device_id: "cnc-03" },
+    ],
+  ];
+  it.each(cases)(
+    "%s under a filter names Mill 1 and never says plant",
+    async (name, input) => {
+      const s = await call(filtered, name, input);
+      expect(s).toContain("Mill 1 (cnc-03)");
+      expect(s.toLowerCase()).not.toContain("plant");
+      expect(s).not.toContain("Lowest:");
+    },
+  );
+  it("OEE under a filter is that machine's figure, not the plant's", async () => {
+    const s = await call(filtered, "get_oee", { device_id: "cnc-03" });
+    expect(s).toContain("Mill 1 (cnc-03), Early shift, Wed 16 Dec: OEE 63.8%");
+    expect(s).not.toContain("77.0%");
+  });
+  it("tools and measurements scope their 'none' sentences", async () => {
+    const t = await call(
+      buildTools(makeHost(), "Lathe 2 tools"),
+      "get_tool_status",
+      {
+        device_id: "cnc-02",
+      },
+    );
+    expect(t).toContain("No tool on Lathe 2 (cnc-02) is accelerating.");
+  });
+  it("unfiltered summaries keep the plant wording", async () => {
+    expect(await call(fleet, "get_oee", { device_id: "cnc-03" })).toContain(
+      "plant OEE 77.0%",
+    );
+    expect(
+      await call(fleet, "get_losses", { period: "last_7_days" }),
+    ).toContain("Largest losses, ");
+    expect(await call(fleet, "get_tool_status", {})).toContain(
+      "No other tool is accelerating.",
+    );
   });
 });

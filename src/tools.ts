@@ -9,7 +9,11 @@ import { minutes, pct, round } from "./domain/format";
 import { factoryLosses } from "./domain/losses";
 import { factoryOee } from "./domain/oee";
 import { explainStop, listStops } from "./domain/stops";
-import { measurements, type Reading } from "./domain/measurements";
+import {
+  MAX_READINGS,
+  measurements,
+  type Reading,
+} from "./domain/measurements";
 import { toolStatus } from "./domain/wear";
 import type {
   DeviceId,
@@ -169,6 +173,12 @@ function stopRow(s: StopView) {
 export function buildTools(host: ToolHost, lastUserText?: string) {
   const dev = (input: { device_id?: DeviceId }) =>
     guardDevice(input.device_id, lastUserText, FACTORY.devices);
+  /** "Mill 1 (cnc-03)" for the machine the tool was narrowed to, else undefined */
+  const scopeOf = (input: { device_id?: DeviceId }) => {
+    const id = dev(input).device_id;
+    const d = FACTORY.devices.find((x) => x.id === id);
+    return d ? `${d.name} (${d.id})` : undefined;
+  };
   const tools = {
     get_oee: tool({
       ...TOOL_SPECS.get_oee,
@@ -199,7 +209,7 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               excluded: r.excluded,
             };
           },
-          summarizeOee,
+          (o) => summarizeOee(o, scopeOf(input)),
           dev(input).ignored,
         ),
     }),
@@ -233,7 +243,7 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               })),
             };
           },
-          summarizeLosses,
+          (o) => summarizeLosses(o, scopeOf(input)),
           dev(input).ignored,
         ),
     }),
@@ -262,7 +272,7 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               note: "no_data_spans are missing data, not stops.",
             };
           },
-          summarizeStops,
+          (o) => summarizeStops(o, scopeOf(input)),
           dev(input).ignored,
         ),
     }),
@@ -333,7 +343,7 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               })),
             };
           },
-          summarizeTools,
+          (o) => summarizeTools(o, scopeOf(input)),
           dev(input).ignored,
         ),
     }),
@@ -347,13 +357,11 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
             const m = measurements(FACTORY, input.period, {
               onlyOot: input.only_out_of_tolerance,
               deviceId: dev(input).device_id,
+              limit: Number.MAX_SAFE_INTEGER,
             });
             // every reading of the period, for the summary's counts
-            all = measurements(FACTORY, m.period, {
-              onlyOot: input.only_out_of_tolerance,
-              deviceId: dev(input).device_id,
-              limit: Number.MAX_SAFE_INTEGER,
-            }).readings;
+            all = m.readings;
+            m.readings = m.readings.slice(0, MAX_READINGS);
             return {
               period: m.period.label,
               total: m.total,
@@ -372,7 +380,7 @@ export function buildTools(host: ToolHost, lastUserText?: string) {
               })),
             };
           },
-          (o) => summarizeMeasurements(o, input, all),
+          (o) => summarizeMeasurements(o, input, all, scopeOf(input)),
           dev(input).ignored,
         );
       },

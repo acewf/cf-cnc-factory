@@ -13,6 +13,7 @@ import {
 } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
 import { normalizeAiBinding } from "./ai-binding";
+import { deviceContext } from "./device-filter";
 import { FACTORY, FACTORY_NOW } from "./data";
 import { resolvePeriod, PeriodError } from "./domain/calendar";
 import {
@@ -428,7 +429,10 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
         messages: await convertToModelMessages(recent),
         toolCalls: "before-last-2-messages",
       }),
-      tools: buildTools(this.host, `${previousUserText(history)}\n${text}`),
+      tools: buildTools(
+        this.host,
+        deviceContext(previousUserText(history), text, FACTORY.devices),
+      ),
       stopWhen: stepCountIs(3),
       maxOutputTokens: 400,
       temperature: 0,

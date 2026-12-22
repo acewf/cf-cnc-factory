@@ -23,13 +23,15 @@ const plural = (n: number, one: string, many = `${one}s`) =>
 
 const who = (name: string, id: string) => `${name} (${id})`;
 
-export function summarizeOee(o: Out): string {
+/** `scope` is the applied machine ("Mill 1 (cnc-03)"), when the result is one
+ *  machine's and not the plant's. */
+export function summarizeOee(o: Out, scope?: string): string {
   const devices: Out[] = o.devices ?? [];
   const parts: string[] = [];
   const f = o.plant;
   if (f) {
     parts.push(
-      `${o.period}: plant OEE ${f.oee_pct} against the ${o.target_pct} target${o.below_target ? " (below target)" : ""}; availability ${f.availability_pct}, performance ${f.performance_pct}, quality ${f.quality.assumed ? "100% assumed (no inspection camera linked)" : "measured"}.`,
+      `${scope ? `${scope}, ` : ""}${o.period}: ${scope ? "" : "plant "}OEE ${f.oee_pct} against the ${o.target_pct} target${o.below_target ? " (below target)" : ""}; availability ${f.availability_pct}, performance ${f.performance_pct}, quality ${f.quality.assumed ? "100% assumed (no inspection camera linked)" : "measured"}.`,
     );
   } else if (devices.length) {
     parts.push(`${o.period}:`);
@@ -37,7 +39,9 @@ export function summarizeOee(o: Out): string {
   const ranked = devices
     .filter((d) => d.oee !== null)
     .sort((a, b) => a.oee - b.oee);
-  if (ranked.length === 1 && !f) {
+  if (scope) {
+    // one machine: its own figures above, no ranking
+  } else if (ranked.length === 1 && !f) {
     const d = ranked[0];
     parts.push(
       `${who(d.name, d.device_id)} OEE ${d.oee_pct} (availability ${d.availability_pct}, performance ${d.performance_pct}).`,
@@ -49,27 +53,33 @@ export function summarizeOee(o: Out): string {
   return fit(parts.length ? parts : [`${o.period}: no OEE figures.`]);
 }
 
-export function summarizeLosses(o: Out): string {
+export function summarizeLosses(o: Out, scope?: string): string {
   const p: Out[] = o.pareto ?? [];
-  if (!p.length) return fit([`${o.period}: no losses recorded.`]);
+  if (!p.length)
+    return fit([
+      `${o.period}: no losses recorded${scope ? ` on ${scope}` : ""}.`,
+    ]);
   const list = p
     .map(
       (x) =>
         `${x.label_en} ${x.min} min${x.stops ? ` (${plural(x.stops, "stop")})` : ""}`,
     )
     .join(", ");
-  return fit([`Largest losses, ${o.period}: ${list}.`]);
+  return fit([
+    `Largest losses${scope ? ` on ${scope}` : ""}, ${o.period}: ${list}.`,
+  ]);
 }
 
 const stopLine = (s: Out) =>
   `${who(s.device_name, s.device_id)} ${s.started_local}, ${s.duration_min} min${s.alarm_codes?.length ? `, alarm ${s.alarm_codes.join("/")}` : ""}, ${s.reason ?? "no reason yet"} (stop_id ${s.stop_id})`;
 
-export function summarizeStops(o: Out): string {
+export function summarizeStops(o: Out, scope?: string): string {
   const stops: Out[] = o.stops ?? [];
-  if (!stops.length) return fit([`${o.period}: no stops match.`]);
+  if (!stops.length)
+    return fit([`${o.period}: no stops${scope ? ` on ${scope}` : ""} match.`]);
   const [first, ...rest] = stops;
   const parts = [
-    `${o.total} stop${o.total === 1 ? "" : "s"}, ${o.period}. Longest: ${stopLine(first)}.`,
+    `${plural(o.total, "stop")}${scope ? ` on ${scope}` : ""}, ${o.period}. Longest: ${stopLine(first)}.`,
   ];
   for (const s of rest.slice(0, 2)) parts.push(`Then ${stopLine(s)}.`);
   if (o.no_data_spans?.length) {
@@ -111,9 +121,10 @@ const toolLine = (t: Out) => {
   return `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)} — ${accel}${life}, about ${t.eta_run_h} h, ${t.eta_local}`;
 };
 
-export function summarizeTools(o: Out): string {
+export function summarizeTools(o: Out, scope?: string): string {
   const rows: Out[] = o.tools ?? [];
-  if (!rows.length) return fit(["No tools match."]);
+  const on = scope ? ` on ${scope}` : "";
+  if (!rows.length) return fit([`No tools${on} match.`]);
   const due = rows.filter((t) => t.due && t.est_parts_to_limit !== null);
   const list = (
     due.length ? due : rows.filter((t) => t.est_parts_to_limit !== null)
@@ -126,12 +137,15 @@ export function summarizeTools(o: Out): string {
   // an accelerating tool already shown with "accelerating (ratio x)" is not
   // stated twice; the full sentence is for one that is not in the shown lines
   const accelFor = (shown: Out[]) => {
-    if (!fast.length) return "No tool is accelerating.";
+    if (!fast.length) return `No tool${on} is accelerating.`;
     if (fast.every((t) => shown.includes(t)))
-      return rows.length > fast.length ? "No other tool is accelerating." : "";
-    return `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? "; no other tool is accelerating" : ""}.`;
+      return rows.length > fast.length
+        ? `No other tool${on} is accelerating.`
+        : "";
+    return `Accelerating wear: ${fast.map((t) => `${who(t.device_name, t.device_id)} ${tNo(t.tool_number)}, ratio ${t.accel_ratio}`).join("; ")} (flag at 1.5 or more)${rows.length > fast.length ? `; no other tool${on} is accelerating` : ""}.`;
   };
-  if (!lines.length) return fit(["No tool is near its limit.", accelFor([])]);
+  if (!lines.length)
+    return fit([`No tool${on} is near its limit.`, accelFor([])]);
   // the accelerating sentence is never dropped: the last tool lines go first
   for (let n = lines.length; n >= 1; n--) {
     const s = [...lines.slice(0, n), accelFor(list.slice(0, n))]
@@ -154,11 +168,13 @@ export function summarizeMeasurements(
   o: Out,
   input: Out,
   all: Out[] = o.readings ?? [],
+  scope?: string,
 ): string {
+  const on = scope ? ` on ${scope}` : "";
   const filtered = input?.only_out_of_tolerance !== false;
   if (!all.length) {
     return fit([
-      `${o.period}: no ${filtered ? "out-of-tolerance " : ""}readings.`,
+      `${o.period}: no ${filtered ? "out-of-tolerance " : ""}readings${on}.`,
     ]);
   }
   const bands = { ok: 0, warn: 0, fail: 0, stopped: 0 } as Record<
@@ -170,13 +186,18 @@ export function summarizeMeasurements(
   const parts: string[] = [];
   if (filtered) {
     parts.push(
-      `${o.period}: ${plural(all.length, "out-of-tolerance reading")}.`,
+      `${o.period}: ${plural(all.length, "out-of-tolerance reading")}${on}.`,
     );
   } else {
     parts.push(
-      `${o.period}: ${plural(all.length, "reading")} (ok ${bands.ok}, warn ${bands.warn}, fail ${bands.fail}, stopped ${bands.stopped}).`,
+      `${o.period}: ${plural(all.length, "reading")}${on} (ok ${bands.ok}, warn ${bands.warn}, fail ${bands.fail}, stopped ${bands.stopped}).`,
     );
-    if (!oot.length) parts.push("None is out of tolerance.");
+    if (!oot.length)
+      parts.push(
+        scope
+          ? `None of ${scope}'s readings is out of tolerance.`
+          : "None is out of tolerance.",
+      );
   }
   for (const x of oot.slice(0, 2)) parts.push(`${readingLine(x)}.`);
   if (!filtered && oot.length < 2) {

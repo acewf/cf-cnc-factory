@@ -44,3 +44,18 @@ export function guardDevice(
   if (d && mentionsDevice(text, d)) return { device_id: requested };
   return { device_id: undefined, ignored: requested };
 }
+
+const FOLLOW_UP =
+  /^\s*(and|also)\b|^\s*(what|how) about\b|\b(it|its|that machine|this machine|the same machine|there)\b/i;
+
+/** The text a machine may be named in: the current message, plus the previous
+ *  one only when the current names no machine and reads as a follow-up ("And
+ *  its OEE?"), so a fresh fleet question does not inherit an old machine. */
+export function deviceContext(
+  previous: string,
+  current: string,
+  devices: readonly { id: string; name: string }[],
+): string {
+  if (devices.some((d) => mentionsDevice(current, d))) return current;
+  return FOLLOW_UP.test(current) ? `${previous}\n${current}` : current;
+}

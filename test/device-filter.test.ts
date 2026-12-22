@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { FACTORY } from "../src/data";
-import { guardDevice, mentionsDevice } from "../src/device-filter";
+import {
+  deviceContext,
+  guardDevice,
+  mentionsDevice,
+} from "../src/device-filter";
 import { previousUserText } from "../src/guards";
 
 const dev = (id: string) => FACTORY.devices.find((d) => d.id === id)!;
@@ -68,5 +72,32 @@ describe("the previous user message keeps the machine", () => {
       "cnc-02",
     );
     expect(previousUserText([])).toBe("");
+  });
+});
+
+describe("deviceContext", () => {
+  const ds = FACTORY.devices;
+  it("a follow-up inherits the previous machine", () => {
+    for (const cur of [
+      "And its OEE?",
+      "What about the stops there?",
+      "how about that machine",
+      "Also show the readings",
+      "Is it worn?",
+    ]) {
+      const ctx = deviceContext("Which tool is due on Lathe 2?", cur, ds);
+      expect(guardDevice("cnc-02", ctx, ds).device_id, cur).toBe("cnc-02");
+    }
+  });
+  it("a fresh fleet question does not (prompt 8 then prompt 5)", () => {
+    const ctx = deviceContext(
+      "Remember: Lathe 2 is waiting for CNMG inserts until Friday.",
+      "Is any tool wearing faster than usual?",
+      ds,
+    );
+    expect(guardDevice("cnc-02", ctx, ds).device_id).toBeUndefined();
+  });
+  it("a message that names a machine uses only itself", () => {
+    expect(deviceContext("Lathe 2?", "And Mill 1?", ds)).toBe("And Mill 1?");
   });
 });
