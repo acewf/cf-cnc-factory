@@ -126,3 +126,45 @@ describe("tool specs", () => {
     ).toBe(false);
   });
 });
+
+describe("lenient tool inputs", () => {
+  const tool = TOOL_SPECS.get_tool_status.inputSchema;
+  it("maps exactly 'true'/'false' to booleans", () => {
+    expect(tool.parse({ only_due: "true" }).only_due).toBe(true);
+    expect(tool.parse({ only_due: "false" }).only_due).toBe(false);
+    expect(tool.safeParse({ only_due: "yes" }).success).toBe(false);
+    expect(tool.safeParse({ only_due: "FALSE" }).success).toBe(false);
+  });
+  it("maps digit-only strings to numbers", () => {
+    expect(tool.parse({ limit: "3" }).limit).toBe(3);
+    expect(tool.safeParse({ limit: "3.5" }).success).toBe(false);
+    expect(tool.safeParse({ limit: "-1" }).success).toBe(false);
+    expect(tool.safeParse({ limit: "" }).success).toBe(false);
+    expect(tool.safeParse({ limit: "99" }).success).toBe(false);
+    expect(
+      TOOL_SPECS.explain_stop.inputSchema.parse({
+        device_id: "cnc-02",
+        stop_id: "17",
+      }).stop_id,
+    ).toBe(17);
+    expect(
+      TOOL_SPECS.schedule_follow_up.inputSchema.parse({
+        minutes: "5",
+        message: "check",
+      }).minutes,
+    ).toBe(5);
+  });
+  it("still shows the model boolean and integer types", () => {
+    const schema = z.toJSONSchema(tool, {
+      target: "draft-7",
+      io: "input",
+    }) as { properties: Record<string, { type: string }> };
+    expect(schema.properties.only_due.type).toBe("boolean");
+    expect(schema.properties.limit.type).toBe("integer");
+    const req = z.toJSONSchema(TOOL_SPECS.explain_stop.inputSchema, {
+      target: "draft-7",
+      io: "input",
+    }) as { required: string[] };
+    expect(req.required).toContain("stop_id");
+  });
+});

@@ -6,6 +6,20 @@ import { z } from "zod";
 import { REASONS } from "./data/reasons";
 import { DEVICE_ID_TUPLE } from "./data/scenario";
 
+// Llama sometimes sends "true"/"false" and numeric strings. Map exactly those
+// (never z.coerce.boolean, which turns "false" into true); the JSON Schema the
+// model sees keeps the inner boolean/integer type.
+const lenientBool = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (v) => (v === "true" ? true : v === "false" ? false : v),
+    schema,
+  );
+const lenientInt = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : v),
+    schema,
+  );
+
 const deviceId = z.enum(DEVICE_ID_TUPLE).describe("Machine id, e.g. cnc-02");
 const leafReasons = REASONS.filter(
   (r) => !REASONS.some((x) => x.parent === r.code),
@@ -43,17 +57,18 @@ export const TOOL_SPECS = {
       period,
       date,
       device_id: deviceId.optional(),
-      only_unclassified: z
-        .boolean()
-        .default(false)
-        .describe("Only stops with no reason"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(10)
-        .default(5)
-        .describe("Most stops to return"),
+      only_unclassified: lenientBool(
+        z.boolean().default(false).describe("Only stops with no reason"),
+      ),
+      limit: lenientInt(
+        z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .default(5)
+          .describe("Most stops to return"),
+      ),
     }),
   },
   explain_stop: {
@@ -61,7 +76,9 @@ export const TOOL_SPECS = {
       "Use when the user asks why a stop happened or whether it happened before; needs device_id and stop_id from list_stops.",
     inputSchema: z.object({
       device_id: deviceId,
-      stop_id: z.number().int().describe("start_event_id from list_stops"),
+      stop_id: lenientInt(
+        z.number().int().describe("start_event_id from list_stops"),
+      ),
     }),
   },
   classify_stop: {
@@ -69,7 +86,9 @@ export const TOOL_SPECS = {
       "Use when the user asks to give a stop a downtime reason (this session only); needs device_id and stop_id from list_stops.",
     inputSchema: z.object({
       device_id: deviceId,
-      stop_id: z.number().int().describe("start_event_id from list_stops"),
+      stop_id: lenientInt(
+        z.number().int().describe("start_event_id from list_stops"),
+      ),
       reason_code: z.enum(leafReasons).describe("Downtime reason code"),
       note: z.string().max(200).optional().describe("Optional note"),
     }),
@@ -79,17 +98,18 @@ export const TOOL_SPECS = {
       "Use when the user asks which tool or machine needs a tool change, how worn a tool is, or whether a tool wears faster than usual.",
     inputSchema: z.object({
       device_id: deviceId.optional(),
-      only_due: z
-        .boolean()
-        .default(false)
-        .describe("Only tools due for a change"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(10)
-        .default(5)
-        .describe("Most tools to return"),
+      only_due: lenientBool(
+        z.boolean().default(false).describe("Only tools due for a change"),
+      ),
+      limit: lenientInt(
+        z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .default(5)
+          .describe("Most tools to return"),
+      ),
     }),
   },
   get_measurements: {
@@ -100,10 +120,9 @@ export const TOOL_SPECS = {
         .enum(["today", "previous_shift", "last_7_days"])
         .default("today")
         .describe("Time range; default today"),
-      only_out_of_tolerance: z
-        .boolean()
-        .default(true)
-        .describe("Only readings out of tolerance"),
+      only_out_of_tolerance: lenientBool(
+        z.boolean().default(true).describe("Only readings out of tolerance"),
+      ),
       device_id: deviceId.optional(),
     }),
   },
@@ -129,7 +148,9 @@ export const TOOL_SPECS = {
     description:
       "Use when the user asks to be reminded or followed up on something in 1 to 60 minutes.",
     inputSchema: z.object({
-      minutes: z.number().int().min(1).max(60).describe("Minutes from now"),
+      minutes: lenientInt(
+        z.number().int().min(1).max(60).describe("Minutes from now"),
+      ),
       message: z.string().min(3).max(200).describe("What to remind about"),
     }),
   },

@@ -44,12 +44,20 @@ const NARRATIVE = {
 const NARRATIVE_SYSTEM =
   "Write 3–5 sentences for a shift supervisor. Use only the figures in the JSON; add no other numbers.";
 
-/** The text of a Workers AI response, whatever shape the binding typed it as. */
+/** The text of a Workers AI response, whatever shape the binding typed it as.
+ *  A result may carry the text twice (`response` and OpenAI-style
+ *  `choices[0].message.content`); exactly one is read, never both. */
 export function responseText(out: unknown): string {
   if (typeof out === "string") return out.trim();
-  if (out && typeof out === "object" && "response" in out) {
-    const r = (out as { response: unknown }).response;
-    if (typeof r === "string") return r.trim();
+  if (out && typeof out === "object") {
+    const o = out as {
+      response?: unknown;
+      choices?: { message?: { content?: unknown } }[];
+    };
+    if (typeof o.response === "string" && o.response.trim())
+      return o.response.trim();
+    const c = Array.isArray(o.choices) ? o.choices[0]?.message?.content : null;
+    if (typeof c === "string") return c.trim();
   }
   return "";
 }

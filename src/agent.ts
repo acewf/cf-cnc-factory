@@ -12,6 +12,7 @@ import {
   type UIMessage,
 } from "ai";
 import { createWorkersAI } from "workers-ai-provider";
+import { normalizeAiBinding } from "./ai-binding";
 import { FACTORY, FACTORY_NOW } from "./data";
 import { resolvePeriod, PeriodError } from "./domain/calendar";
 import {
@@ -411,7 +412,9 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
 
     this.touch();
     const route = routeIntent(text);
-    const workersai = createWorkersAI({ binding: this.env.AI });
+    const workersai = createWorkersAI({
+      binding: normalizeAiBinding(this.env.AI),
+    });
     const result = streamText({
       model: workersai(MODEL, { sessionAffinity: this.sessionAffinity }),
       system: systemPrompt({

@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"response":"","tool_calls":[]}
+
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[{"index":0,"delta":{"tool_calls":[{"id":"chatcmpl-tool-a3b013d469fafc96","type":"function","index":0,"function":{"name":"get_tool_status"}}]},"finish_reason":null}],"tool_calls":[{"name":"get_tool_status"}]}
+
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"only_due\": true"}}]},"finish_reason":null}],"tool_calls":[{"arguments":"{\"only_due\": true"}]}
+
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":", \"limit\": 1}"}}]},"finish_reason":null}],"tool_calls":[{"arguments":", \"limit\": 1}"}]}
+
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":""}}]},"finish_reason":"stop"}],"tool_calls":[{"arguments":""}]}
+
+data: {"id":"chatcmpl-7e7e3a8c-bb80-4e76-bee1-358c25ecc0b7","choices":[],"tool_calls":[]}
+
+data: {"response":""}
+
+data: [DONE]
+
