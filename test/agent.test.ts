@@ -711,6 +711,28 @@ describe("the frame filter wraps onMessage (H1)", () => {
       vi.useRealTimers();
       expect(h.inner).toHaveBeenCalledTimes(2);
     });
+    it("a timed-out turn finishing late does not clear the turn that replaced it", async () => {
+      const { agent } = make();
+      const x = c();
+      let finishFirst!: () => void;
+      h.inner.mockImplementationOnce(
+        () => new Promise<void>((r) => (finishFirst = r)),
+      );
+      h.inner.mockImplementationOnce(() => new Promise<void>(() => {}));
+      void agent.onMessage(x as never, chatFrame([user("one")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 130_000);
+      void agent.onMessage(x as never, chatFrame([user("two")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(2));
+      finishFirst();
+      await vi.advanceTimersByTimeAsync(0);
+      // The second turn still runs: a third request is dropped, not started.
+      vi.setSystemTime(Date.now() + 5000);
+      await agent.onMessage(x as never, chatFrame([user("three")]));
+      vi.useRealTimers();
+      expect(h.inner).toHaveBeenCalledTimes(2);
+    });
     it.each([
       ["too long", { text: "x".repeat(1001) }, "over 1000 characters"],
       [

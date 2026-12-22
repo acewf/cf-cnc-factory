@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
 import type { FactoryAgent } from "../agent";
@@ -9,6 +9,7 @@ import { Chat } from "./components/Chat";
 import { FactoryPanel } from "./components/FactoryPanel";
 import { Toast } from "./components/Toast";
 import { obtainSession } from "./session";
+import { wasReplaced } from "./socket";
 
 function Session({ sessionId }: { sessionId: string }) {
   const [state, setState] = useState<FactoryState>();
@@ -16,13 +17,23 @@ function Session({ sessionId }: { sessionId: string }) {
   const [connected, setConnected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const [replaced, setReplaced] = useState(false);
+  const socketRef = useRef<{ close(): void; reconnect(): void } | null>(null);
+
   const closeToast = useCallback(() => setToast(null), []);
 
   const agent = useAgent<FactoryAgent, FactoryState>({
     agent: "FactoryAgent",
     name: sessionId,
     onOpen: useCallback(() => setConnected(true), []),
-    onClose: useCallback(() => setConnected(false), []),
+    onClose: useCallback((e: CloseEvent) => {
+      setConnected(false);
+      if (wasReplaced(e.code, e.reason)) {
+        // Another tab took this session's place: stay closed until asked.
+        setReplaced(true);
+        socketRef.current?.close();
+      }
+    }, []),
     onStateUpdate: useCallback((s: FactoryState) => setState(s), []),
     onMessage: useCallback((e: MessageEvent) => {
       try {
@@ -35,6 +46,8 @@ function Session({ sessionId }: { sessionId: string }) {
       }
     }, []),
   });
+
+  socketRef.current = agent;
 
   const { messages, sendMessage, status, error, stop } = useAgentChat({
     agent,
@@ -59,6 +72,24 @@ function Session({ sessionId }: { sessionId: string }) {
 
   return (
     <>
+      {replaced && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 border-b border-border bg-panel px-4 py-2 text-sm text-text-secondary"
+        >
+          <span className="flex-1">This session is open in another tab.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setReplaced(false);
+              socketRef.current?.reconnect();
+            }}
+            className="rounded-md border border-border-strong px-3 py-1 text-text-primary"
+          >
+            Reconnect here
+          </button>
+        </div>
+      )}
       <div className="grid min-h-0 flex-1 lg:grid-cols-[1fr_22rem]">
         <Chat
           messages={messages}

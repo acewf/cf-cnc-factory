@@ -157,7 +157,9 @@ export function isQuotaError(e: unknown, depth = 0): boolean {
         : e && typeof e === "object" && "message" in e
           ? String((e as { message: unknown }).message)
           : "";
-  return /^\s*(?:\w*Error:\s*)?4006\b/.test(message);
+  // "4006: ...", or one short prefix then "4006:" ("AiError: 4006: ...",
+  // "Workers AI API error: 4006: ..."); "4006" elsewhere in a message is not it.
+  return /^\s*(?:(?:[A-Za-z][\w ]{0,40}:\s*)?4006:|4006\b)/.test(message);
 }
 
 interface PartLike {

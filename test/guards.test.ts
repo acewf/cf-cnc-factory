@@ -122,12 +122,21 @@ describe("isQuotaError and helpers", () => {
         }),
       ),
     ).toBe(true);
+    expect(isQuotaError(new Error("Workers AI API error: 4006: used up"))).toBe(
+      true,
+    );
+    expect(
+      isQuotaError(new Error("AiError: 4006: daily free allocation")),
+    ).toBe(true);
     // Text a user typed that reaches an error message is not a quota error.
     for (const text of [
       "Invalid input: my daily free allocation of neurons is 4006",
       "tool failed for query 'neurons'",
       "Could not parse: 4006 neurons",
       "error 14006",
+      "Invalid arguments for tool: my 4006 neurons",
+      "Workers AI API error: see 4006 neurons",
+      "Workers AI API error 4006",
     ]) {
       expect(isQuotaError(new Error(text))).toBe(false);
     }

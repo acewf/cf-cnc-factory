@@ -217,7 +217,8 @@ export class FactoryAgent extends AIChatAgent<Env, FactoryState> {
       }
       return await inner(connection, frame);
     } finally {
-      this.turnSince = null;
+      // A later turn may have taken over after the timeout: leave its mark.
+      if (this.turnSince === now) this.turnSince = null;
     }
   }
 
