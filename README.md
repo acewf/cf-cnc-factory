@@ -1,0 +1,169 @@
+# Undrd Control — CF CNC Factory
+
+A chat agent over a synthetic CNC factory: ask about OEE, stops, losses, tool wear and probe readings, and have it run a durable shift report. It was built for Cloudflare's AI app assignment and is designed to merge into the Undrd Control product later. Once deployed it lives at `https://demo.undrd.app`. How it was built is in [`PROMPTS.md`](PROMPTS.md).
+
+![The chat UI with the factory panel](docs/screenshot.png)
+
+## The CNC domain in three lines
+
+- CNC machines cut parts with tools that wear.
+- An in-machine probe measures each part, and the wear offset is corrected until the tool reaches its wear limit and must be changed.
+- OEE = availability x performance x quality: the share of planned time spent making good parts at ideal speed.
+
+The rules the demo computes are in [`docs/DEFINITIONS.md`](docs/DEFINITIONS.md).
+
+## The four assignment requirements
+
+| Requirement             | Where                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| LLM                     | Llama 3.3 (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`) on Workers AI: the `MODEL` constant in `src/model.ts`; `FactoryAgent.onChatMessage` in `src/agent.ts` (streams the model with intent-routed tools, `src/intent.ts`, `src/tools.ts`, `src/tool-specs.ts`); the `narrative` step of `ShiftReportWorkflow` in `src/workflow.ts`.                                                                                                |
+| Workflow / coordination | `ShiftReportWorkflow` in `src/workflow.ts` (six durable steps: `collect-oee`, `wear-trends`, `downtime`, `narrative`, `save-report`, `schedule-follow-up`, plus a `budget` step); timed follow-ups through `this.schedule` in `src/agent.ts` (`userFollowUp`, `reportFollowUp`) and `scheduleEvery` (`sweepIdle`); two Durable Objects, `FactoryAgent` (`src/agent.ts`) and `DemoBudget` (`src/budget.ts`, the daily AI allowance). |
+| User input via chat     | The React chat UI in `src/client/*` (`App.tsx`, `components/Chat.tsx`, `ExamplePrompts.tsx`, `FactoryPanel.tsx`, `ReportProgress.tsx`), served by the Worker's static assets; it talks to the agent over a WebSocket with `useAgent` and `useAgentChat` (Agents SDK).                                                                                                                                                               |
+| Memory / state          | `AIChatAgent` message history (persisted per session); synced agent state `state.notes` and `state.reports` (`src/state.ts`); Durable Object SQLite tables `classifications` and `reports` in `src/agent.ts`, and the `budget` table in `src/budget.ts`.                                                                                                                                                                            |
+
+## Architecture
+
+```
+browser (React, localStorage session UUID)
+   |  HTTPS + WebSocket  /agents/factory-agent/<uuid>
+   v
+Worker  src/server.ts + src/routes.ts
+   routing, per-IP rate limit (CONNECT_RATE), optional passcode gate (src/access.ts)
+   |
+   v
+FactoryAgent Durable Object (one per browser session)  src/agent.ts
+   guards -> intent routing -> tools -> pure domain code over the bundled factory JSON
+   |            |                                      |
+   |            +--> DemoBudget DO ("global")          +--> Workers AI (Llama 3.3)
+   |                 25 AI turns per UTC day
+   +--> ShiftReportWorkflow  src/workflow.ts
+        steps call the agent over RPC and the agent computes; callbacks update the panel
+```
+
+## Design notes
+
+- **One agent per browser session.** The client creates a UUID (kept in `localStorage`) and connects to `/agents/factory-agent/<uuid>`; the Worker 404s every other agent path. "Reset demo" starts a new UUID.
+- **A static, shared factory.** The synthetic factory is bundled as JSON (`src/data/factory.json`, made by `scripts/generate-factory.ts`). It is a frozen recording of 3-16 Dec 2026, and "now" is Wed 16 Dec 15:00 America/Chicago.
+- **Pure domain code.** `src/domain/*` computes every figure. The model never computes one: tools return the numbers and the model only phrases them.
+- **Intent routing and a forced first tool.** Llama 3.3 is unreliable with many tools, so `src/intent.ts` offers at most three tools per turn and forces the first one (`FORCE_FIRST_TOOL`), with no tools on the last step.
+- **Workflow steps only coordinate.** On the Free plan a step gets 10 ms of CPU, so `ShiftReportWorkflow` never computes: each step calls the agent, which does the work.
+
+## Try it
+
+The eight example prompts (buttons in the UI) and the answer the data should produce:
+
+1. **"Which machine needs a tool change first?"** -> `get_tool_status`. Lathe 2 (cnc-02) T03: about 100 parts left, roughly 5 running hours, around 20:30 today (Late shift); then Mill 1 T05 (accelerating, about 90 parts, about 7 h) and Mill 2 T02 (part-count life, 190 parts, about 23 h); a session note on cnc-02 is mentioned.
+2. **"What was the OEE for the last shift, and why is it below target?"** -> `get_oee` (previous shift), optionally `list_stops`. Early shift 16 Dec: 77.0% against an 80% target (A 91.2%, P 84.4%, Q 100% assumed); lowest is Mill 1 at 63.8% (a 52-minute alarm and a 25-minute stop, both unclassified); Mill-turn had a 38-minute changeover and only 32% of its run is rated.
+3. **"Explain the longest stop in the last shift."** -> `list_stops`, then `explain_stop`. Mill 1, 06:52-07:44, alarm 2051, unclassified; the third occurrence of 2051 in 8 days (84 min in total); suggested reason: CNC alarm. Mill 2's 50 minutes of no data is not a stop.
+4. **"Show the six big losses for the last 7 days."** -> `get_losses` (last 7 days). The buckets and Pareto of the pinned snapshot; unclassified includes the 6,900 s of the previous shift; excluded time is 0.
+5. **"Is any tool wearing faster than usual?"** -> `get_tool_status`. Mill 1 T05: acceleration ratio of 1.5 or more, from about part 150 of its life.
+6. **"Were there any out-of-tolerance readings today?"** -> `get_measurements` (today). One reading: Mill-turn 1 T02 at 14:48, +0.026 against +/-0.020, corrected by -0.013; inspect the part.
+7. **"Run the shift report for the last shift."** -> `start_shift_report`. Progress shows in the panel; the report message carries the previous shift's figures (77.0% OEE); a follow-up about Lathe 2 T03 arrives 120 s later.
+8. **"Remember: Lathe 2 is waiting for CNMG inserts until Friday."** -> `remember_note` (cnc-02). The note appears in the panel and is cited by the first prompt from then on.
+
+Suggested follow-ups (not buttons): "Classify that stop as a CNC alarm" (`classify_stop`) and "Remind me in 2 minutes to check Lathe 2" (`schedule_follow_up`).
+
+## Validated prompts
+
+Each prompt is to be run three times against the live deployment. The rules:
+
+- Llama 3.3 only (`MODEL` in `src/model.ts`; there is no fallback model anywhere in the repo).
+- Each run uses a fresh session (Reset demo).
+- Runs are spread over at least two UTC days, because 24 runs use most of a day's free allowance.
+- A prompt with a failed run gets a note naming the observed failure (no tool call, JSON printed as text, wrong tool, wrong or invented figure, truncated answer) and the measures tried (intent routing, forced first tool, the shorter description, `FORCE_FIRST_TOOL`).
+- A failing prompt keeps its example button, and its note says "may need a retry".
+
+Not run yet: the live model needs the owner's Cloudflare account, so every cell reads "pending — run after deploy".
+
+| Date (UTC)                 | Prompt                                                           | Run | Tool(s) called             | Figures match (Y/N)        | Pass/fail                  |
+| -------------------------- | ---------------------------------------------------------------- | --- | -------------------------- | -------------------------- | -------------------------- |
+| pending — run after deploy | Which machine needs a tool change first?                         | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Which machine needs a tool change first?                         | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Which machine needs a tool change first?                         | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Explain the longest stop in the last shift.                      | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Explain the longest stop in the last shift.                      | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Explain the longest stop in the last shift.                      | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Show the six big losses for the last 7 days.                     | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Show the six big losses for the last 7 days.                     | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Show the six big losses for the last 7 days.                     | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Is any tool wearing faster than usual?                           | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Is any tool wearing faster than usual?                           | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Is any tool wearing faster than usual?                           | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Run the shift report for the last shift.                         | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Run the shift report for the last shift.                         | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Run the shift report for the last shift.                         | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+
+## Demo access
+
+- **Open demo.** No sign-in. Each browser gets its own unguessable UUID session, so chats are private.
+- **Per-session limits.** At most 6 messages per 60 s (`CHAT_RATE`, keyed on the session), 20 user messages per session (`SESSION_TURN_LIMIT`) and 1000 characters per message.
+- **Per-IP limit.** 30 requests per 60 s on `/agents/*`, HTTP and WebSocket upgrades (`CONNECT_RATE`, keyed on `CF-Connecting-IP`).
+- **Daily cap.** The `DemoBudget` Durable Object allows `DAILY_CHAT_TURNS` = 25 AI turns per UTC day on Workers Free. Report narratives count too, and the account's other Workers AI use shares the same allocation. Past the cap the chat says the allowance is used up and resets at 00:00 UTC, and reports use a template narrative.
+- **Passcode gate (off by default).** To turn it on, run `openssl rand -base64 18`, then `npx wrangler secret put DEMO_PASSCODE` and paste it; the UI then asks for it once. Rotating the secret signs everyone out; deleting it turns the gate off. Never commit it. `.dev.vars.example` holds an empty `DEMO_PASSCODE=`.
+
+## Known limitations
+
+- **Free-plan budget.** 25 AI turns a day, shared by chat, report narratives and any other Workers AI use on the account (local dev with the remote AI binding included). On a busy day a reviewer will see the "allowance used up" reply.
+- **Llama 3.3 tool calling.** The model can print a tool call as text, pick the wrong tool or answer without one. Intent routing and the forced first tool reduce this; what remains is recorded in the [validated-prompts table](#validated-prompts).
+- **Frozen clock.** The data is a recording and "now" never moves.
+- **Rate-limit bindings on Free.** Whether the `ratelimits` bindings are available on the Free plan is not documented; the code fails open (no limit) when a binding is missing.
+
+## Synthetic data
+
+All machines, codes and figures are synthetic, generated by the seeded script `scripts/generate-factory.ts` (`npm run gen`). There is no real plant, person or customer data. Definitions follow Undrd Control's; see `docs/DEFINITIONS.md`.
+
+## Local development
+
+Node 22 (`.nvmrc`).
+
+```
+npm ci
+npm test               # unit tests
+npm run test:workers   # real Workflow and Agent in Miniflare, no login
+npm run smoke          # builds, runs the Worker under wrangler dev and probes it, no login
+npm run gen            # regenerate the factory data
+npm run check          # prettier, eslint, tsc
+npx wrangler login     # needed once for npm run dev
+npm run dev
+```
+
+`npm run dev` needs a login because Workers AI is a remote binding (`wrangler.jsonc`).
+
+## Deploy (owner steps)
+
+1. `npm ci`, then `npx wrangler login`, then `npx wrangler whoami`, and note the account.
+2. In that account's dashboard confirm: `undrd.app` is an active zone **in this same account**; no DNS record exists for `demo.undrd.app` (delete any CNAME or A record there); no Cloudflare Access application and no WAF custom rule covers `demo.undrd.app` or `*.undrd.app`.
+3. Optional: `npx wrangler secret put DEMO_PASSCODE` (gate on).
+4. `npm run deploy`. Wrangler creates the Worker, the Durable Objects, the Workflow, and the custom domain with its DNS record and certificate. `workers_dev` is off, so there is no `*.workers.dev` URL.
+5. If the deploy fails:
+   - **Zone "not owned":** the zone is in another account. Log in to that account and deploy from it, or temporarily remove `routes` and set `workers_dev: true` (the URL becomes `cf-cnc-factory.<subdomain>.workers.dev`).
+   - **409:** a DNS record or another Worker holds the hostname. Remove it.
+   - **`ratelimits` rejected on Free:** delete the `ratelimits` block in `wrangler.jsonc`. The code fails open.
+6. Open `https://demo.undrd.app`, check the chat connects (WebSocket), then run the validation above on days other than the publishing day and fill in the table.
+7. Review `docs/DEFINITIONS.md` and `PROMPTS.md`, make the repo public, and submit the repo URL.
+
+**No browser on the machine.** `wrangler login` can be replaced by two environment variables, set in the shell and never committed:
+
+```
+export CLOUDFLARE_API_TOKEN=...   # an API token, see below
+export CLOUDFLARE_ACCOUNT_ID=...  # from npx wrangler whoami or the dashboard
+```
+
+Both variables are described in [Wrangler system environment variables](https://developers.cloudflare.com/workers/wrangler/system-environment-variables/). Create the token in the dashboard (My Profile > API Tokens) with at least these permissions, named as in the [API token permissions list](https://developers.cloudflare.com/fundamentals/api/reference/permissions/): Account: _Workers Scripts Edit_, Account: _Workers AI Edit_ (or Read), Zone (`undrd.app`): _Workers Routes Edit_, Zone: _Zone Read_ and Zone: _DNS Edit_ (the custom domain creates a DNS record). Durable Objects and Workflows have no permission of their own in that list; they deploy with the Worker, so _Workers Scripts Edit_ should cover them. If a deploy is refused for authorisation, list the current groups with the "List permission groups" API endpoint that page links to and add the one named in the error.
+
+## License
+
+All rights reserved, shared for review: see `LICENSE`. The agents-starter MIT notice is in `NOTICE`.
+
+## AI disclosure
+
+Built with AI-assisted coding (Claude Code). Every owner prompt, and a summary of every sub-agent prompt, is in [`PROMPTS.md`](PROMPTS.md). Commits are the owner's.
