@@ -81,6 +81,42 @@ export class DemoBudget extends DurableObject<Env> {
     );
   }
 
+  private decideTurn(client: string, coarse: string, date: string) {
+    const limit = numberVar(
+      this.env.DAILY_CHAT_TURNS,
+      DAILY_CHAT_TURNS_DEFAULT,
+    );
+    const clientLimit = numberVar(
+      this.env.CLIENT_DAILY_TURNS,
+      CLIENT_DAILY_TURNS_DEFAULT,
+    );
+    const wide = coarse !== client;
+    return {
+      wide,
+      d: decideTake(
+        this.read(date),
+        this.clientCount(date, "turn", client),
+        limit,
+        clientLimit,
+        wide ? this.clientCount(date, "turn48", coarse) : 0,
+        wide
+          ? numberVar(this.env.COARSE_DAILY_TURNS, COARSE_DAILY_TURNS_DEFAULT)
+          : Infinity,
+      ),
+    };
+  }
+
+  /** Would a turn be allowed now? Writes nothing and spends nothing: the
+   *  agent asks before it lets a request in, and `take` stays the check
+   *  that spends. */
+  peek(
+    client: string,
+    coarse: string = client,
+  ): { ok: boolean; reason?: "global" | "client" } {
+    const { d } = this.decideTurn(client, coarse, this.today());
+    return { ok: d.ok, reason: d.reason };
+  }
+
   /** Spend one unit if today's allowance, this client's share of it and its
    *  wider network's share (an IPv6 /48; `coarse` equals `client` when there
    *  is none) all have any left. Both are keyed hashes from the session name. */
@@ -94,25 +130,7 @@ export class DemoBudget extends DurableObject<Env> {
     limit: number;
   } {
     const date = this.today();
-    const limit = numberVar(
-      this.env.DAILY_CHAT_TURNS,
-      DAILY_CHAT_TURNS_DEFAULT,
-    );
-    const clientLimit = numberVar(
-      this.env.CLIENT_DAILY_TURNS,
-      CLIENT_DAILY_TURNS_DEFAULT,
-    );
-    const wide = coarse !== client;
-    const d = decideTake(
-      this.read(date),
-      this.clientCount(date, "turn", client),
-      limit,
-      clientLimit,
-      wide ? this.clientCount(date, "turn48", coarse) : 0,
-      wide
-        ? numberVar(this.env.COARSE_DAILY_TURNS, COARSE_DAILY_TURNS_DEFAULT)
-        : Infinity,
-    );
+    const { wide, d } = this.decideTurn(client, coarse, date);
     if (d.ok) {
       this.write(date, d.nextGlobal);
       this.writeClient(date, "turn", client, d.nextClient);

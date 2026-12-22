@@ -12,6 +12,7 @@ import { clientKey, coarseKey } from "./client-key";
 import { failOpenLimit } from "./guards";
 import { originAllowed } from "./origin";
 import { classifyRequest, withoutInternalHeaders } from "./routes";
+import { withSecurityHeaders } from "./security-headers";
 import { clientHash, mintSession, verifySession } from "./session-token";
 
 export { FactoryAgent } from "./agent";
@@ -90,67 +91,82 @@ async function handleSession(
   }
   const client = await clientHash(secret, network);
   const coarse = await clientHash(secret, coarseKey(network));
-  const { ok } = await env.DemoBudget.getByName("global").newSession(
+  const { ok, reason } = await env.DemoBudget.getByName("global").newSession(
     client,
     coarse,
   );
-  if (!ok) return refuse(429, "Too many new sessions today", headers);
+  if (!ok) {
+    // The client words these differently: its own network is at its limit,
+    // or the demo has issued all it will today.
+    return Response.json(
+      { error: reason === "global" ? "daily_limit" : "network_limit" },
+      { status: 429, headers },
+    );
+  }
   return Response.json(
     { session: await mintSession(secret, client, coarse) },
     { headers },
   );
 }
 
+async function handle(request: Request, env: Env): Promise<Response> {
+  const route = classifyRequest(request.url);
+  if (route.kind === "reject") return refuse(404, "Not found");
+
+  // Every route is metered, on the client's network (IPv6 as its /64).
+  const network = clientKey(request.headers.get("CF-Connecting-IP"));
+  const key = route.kind === "access" ? `access:${network}` : network;
+  if (!(await failOpenLimit("CONNECT_RATE", env.CONNECT_RATE, key))) {
+    return refuse(429, "Too many requests");
+  }
+
+  switch (route.kind) {
+    case "health":
+      return Response.json({ ok: true });
+    case "access-status":
+      return Response.json({
+        required: accessRequired(env),
+        granted: await hasAccess(request.headers.get("Cookie"), env),
+      });
+    case "access":
+      return handleAccess(request, env);
+    case "session":
+      return handleSession(request, env, network);
+    case "agent": {
+      const upgrade = request.headers.get("Upgrade")?.toLowerCase();
+      if (
+        upgrade === "websocket" &&
+        !originAllowed(request.headers.get("Origin"), env.ALLOWED_ORIGINS)
+      ) {
+        return refuse(403, "Forbidden");
+      }
+      // Only names this Worker issued reach a Durable Object: an unknown
+      // name would create (and keep) a new one.
+      if (
+        !env.SESSION_SECRET ||
+        !(await verifySession(env.SESSION_SECRET, route.name!))
+      ) {
+        return refuse(404, "Not found");
+      }
+      if (!(await hasAccess(request.headers.get("Cookie"), env))) {
+        return refuse(401, "Unauthorized");
+      }
+      const res = await routeAgentRequest(withoutInternalHeaders(request), env);
+      if (!res) return refuse(404, "Not found");
+      // partyserver answers a failed fetch with the error's stack trace.
+      return res.status === 500 ? refuse(500, "Internal error") : res;
+    }
+    default:
+      return refuse(404, "Not found");
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const route = classifyRequest(request.url);
-    if (route.kind === "reject") return refuse(404, "Not found");
-
-    // Every route is metered, on the client's network (IPv6 as its /64).
-    const network = clientKey(request.headers.get("CF-Connecting-IP"));
-    const key = route.kind === "access" ? `access:${network}` : network;
-    if (!(await failOpenLimit("CONNECT_RATE", env.CONNECT_RATE, key))) {
-      return refuse(429, "Too many requests");
-    }
-
-    switch (route.kind) {
-      case "health":
-        return Response.json({ ok: true });
-      case "access-status":
-        return Response.json({
-          required: accessRequired(env),
-          granted: await hasAccess(request.headers.get("Cookie"), env),
-        });
-      case "access":
-        return handleAccess(request, env);
-      case "session":
-        return handleSession(request, env, network);
-      case "agent": {
-        const upgrade = request.headers.get("Upgrade")?.toLowerCase();
-        if (
-          upgrade === "websocket" &&
-          !originAllowed(request.headers.get("Origin"), env.ALLOWED_ORIGINS)
-        ) {
-          return refuse(403, "Forbidden");
-        }
-        // Only names this Worker issued reach a Durable Object: an unknown
-        // name would create (and keep) a new one.
-        if (
-          !env.SESSION_SECRET ||
-          !(await verifySession(env.SESSION_SECRET, route.name!))
-        ) {
-          return refuse(404, "Not found");
-        }
-        if (!(await hasAccess(request.headers.get("Cookie"), env))) {
-          return refuse(401, "Unauthorized");
-        }
-        return (
-          (await routeAgentRequest(withoutInternalHeaders(request), env)) ??
-          refuse(404, "Not found")
-        );
-      }
-      default:
-        return refuse(404, "Not found");
-    }
+    const res = await handle(request, env);
+    // WebSocket upgrades (101) carry a socket and no headers of ours.
+    return new URL(request.url).pathname.startsWith("/api/")
+      ? withSecurityHeaders(res)
+      : res;
   },
 } satisfies ExportedHandler<Env>;

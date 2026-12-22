@@ -117,8 +117,38 @@ export async function failOpenLimit(
   }
 }
 
-/** A Workers AI daily-allocation error (code 4006 and friends). */
-export function isQuotaError(e: unknown): boolean {
+/** Allow one more event if fewer than `limit` happened in the last
+ *  `windowMs`; returns the times to keep (with `now` when allowed). */
+export function slidingWindow(
+  times: readonly number[],
+  now: number,
+  limit: number,
+  windowMs: number,
+): { ok: boolean; times: number[] } {
+  const kept = times.filter((t) => now - t < windowMs);
+  return kept.length < limit
+    ? { ok: true, times: [...kept, now] }
+    : { ok: false, times: kept };
+}
+
+/** A Workers AI daily-allocation error: code 4006, read from the error's
+ *  own `code`/`status` or from the start of its message (`4006: ...`, as the
+ *  binding words it). Text a user typed that merely mentions it is not one. */
+export function isQuotaError(e: unknown, depth = 0): boolean {
+  if (e && typeof e === "object") {
+    const o = e as {
+      code?: unknown;
+      status?: unknown;
+      cause?: unknown;
+      lastError?: unknown;
+    };
+    if (Number(o.code) === 4006 || Number(o.status) === 4006) return true;
+    // The AI SDK wraps what the provider threw (RetryError, cause).
+    if (depth < 3 && (o.cause || o.lastError)) {
+      if (isQuotaError(o.cause, depth + 1)) return true;
+      if (isQuotaError(o.lastError, depth + 1)) return true;
+    }
+  }
   const message =
     e instanceof Error
       ? e.message
@@ -127,7 +157,9 @@ export function isQuotaError(e: unknown): boolean {
         : e && typeof e === "object" && "message" in e
           ? String((e as { message: unknown }).message)
           : "";
-  return /4006|neurons|daily free allocation/i.test(message);
+  // "4006: ...", or one short prefix then "4006:" ("AiError: 4006: ...",
+  // "Workers AI API error: 4006: ..."); "4006" elsewhere in a message is not it.
+  return /^\s*(?:(?:[A-Za-z][\w ]{0,40}:\s*)?4006:|4006\b)/.test(message);
 }
 
 interface PartLike {
@@ -196,19 +228,31 @@ const jsonLength = (v: unknown) =>
   v === undefined ? 0 : JSON.stringify(v).length;
 
 /** What of the stored history may reach the model: user and assistant
- *  messages, with text and tool parts only (a client can send any part), and
- *  no tool part bigger than a tool result can be. */
+ *  messages, with text and tool parts only (a client can send any part), text
+ *  rebuilt as `{type, text}` (no provider metadata) and tool parts without
+ *  their provider metadata, and no tool part bigger than a tool result can be. */
 export function sanitizeMessages<T extends AnyMessage>(
   messages: readonly T[],
 ): T[] {
   const out: T[] = [];
   for (const m of messages) {
     if (m.role !== "user" && m.role !== "assistant") continue;
-    const parts = (m.parts ?? []).filter(
-      (p) =>
-        p.type === "text" ||
-        (isToolPart(p) && jsonLength(p) <= MAX_TOOL_PART_CHARS),
-    );
+    const parts: AnyPart[] = [];
+    for (const p of m.parts ?? []) {
+      if (p.type === "text") {
+        parts.push({
+          type: "text",
+          text: typeof p.text === "string" ? p.text : "",
+        });
+      } else if (isToolPart(p) && jsonLength(p) <= MAX_TOOL_PART_CHARS) {
+        const {
+          providerMetadata: _a,
+          callProviderMetadata: _b,
+          ...rest
+        } = p as AnyPart & Record<string, unknown>;
+        parts.push(rest as AnyPart);
+      }
+    }
     if (parts.length) out.push({ ...m, parts });
   }
   return out;

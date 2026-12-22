@@ -111,22 +111,22 @@ async function attach(session: string) {
 }
 
 describe("one session, many sockets", () => {
-  it("refuses sockets beyond 3, closes a flooder, and no-op frames write no state", async () => {
+  it("keeps the 3 newest sockets, closes a flooder, and no-op frames write no state", async () => {
     const session = await issue();
     const socks: Awaited<ReturnType<typeof attach>>[] = [];
     for (let i = 0; i < 5; i++) socks.push(await attach(session));
     await sleep(500);
     expect(socks.map((s) => s.log.closed)).toEqual([
-      null,
-      null,
-      null,
       1008,
       1008,
+      null,
+      null,
+      null,
     ]);
 
     const states = () =>
       socks
-        .slice(0, 3)
+        .slice(2)
         .reduce(
           (n, s) =>
             n +
@@ -142,41 +142,82 @@ describe("one session, many sockets", () => {
     });
     for (let i = 0; i < 40; i++) {
       try {
-        socks[i % 3].ws.send(rpc);
+        socks[2 + (i % 3)].ws.send(rpc);
       } catch {
         // that socket was closed
       }
     }
     await sleep(800);
     // The session-wide bucket closes the offending sockets...
-    expect(socks.slice(0, 3).some((s) => s.log.closed === 1008)).toBe(true);
+    expect(socks.slice(2).some((s) => s.log.closed === 1008)).toBe(true);
     // ...and a removeNote of nothing broadcasts no state.
     expect(states()).toBe(before);
   });
 
-  it("drops a chat request close behind another: nothing of it is stored", async () => {
+  it("a refused turn writes nothing and is answered in the chat", async () => {
     const session = await issue();
     const { ws, log } = await attach(session);
     await sleep(300);
-    // The first is answered with a fixed reply (no model); the second comes
-    // inside the 3 s gap.
+    ws.send(chatRequest("req1", "a".repeat(1001)));
+    await sleep(1000);
+    const stored = await SELF.fetch(
+      `https://demo.undrd.app/agents/factory-agent/${session}/get-messages`,
+    );
+    expect(await stored.json()).toEqual([]);
+    const bodies = log.frames
+      .map(
+        (f) =>
+          JSON.parse(f) as {
+            type?: string;
+            id?: string;
+            body?: string;
+            done?: boolean;
+          },
+      )
+      .filter(
+        (m) => m.type === "cf_agent_use_chat_response" && m.id === "req1",
+      );
+    const chunks = bodies.filter((m) => m.body).map((m) => JSON.parse(m.body!));
+    expect(chunks.find((c) => c.type === "text-delta").delta).toContain(
+      "over 1000 characters",
+    );
+    expect(bodies.at(-1)).toMatchObject({ body: "", done: true });
+    // The sockets are told no history changed: nothing was stored or sent on.
+    expect(log.frames.some((f) => f.includes('"cf_agent_chat_messages"'))).toBe(
+      false,
+    );
+    ws.close();
+  });
+
+  it("drops a chat request close behind another and resets the client's history", async () => {
+    const session = await issue();
+    const { ws, log } = await attach(session);
+    await sleep(300);
     ws.send(chatRequest("req1", "a".repeat(1001)));
     ws.send(chatRequest("req2", "second-marker"));
     await sleep(1500);
     const stored = await SELF.fetch(
       `https://demo.undrd.app/agents/factory-agent/${session}/get-messages`,
     );
-    const text = JSON.stringify(await stored.json());
-    expect(text).toContain("aaaa");
-    expect(text).not.toContain("second-marker");
-    const settled = log.frames
-      .map(
-        (f) => JSON.parse(f) as { type?: string; id?: string; done?: boolean },
-      )
-      .filter(
-        (m) => m.type === "cf_agent_use_chat_response" && m.id === "req2",
-      );
-    expect(settled).toEqual([expect.objectContaining({ done: true })]);
+    expect(JSON.stringify(await stored.json())).not.toContain("second-marker");
+    const frames = log.frames.map(
+      (f) =>
+        JSON.parse(f) as {
+          type?: string;
+          id?: string;
+          done?: boolean;
+          messages?: unknown[];
+        },
+    );
+    const settled = frames.findIndex(
+      (m) =>
+        m.type === "cf_agent_use_chat_response" && m.id === "req2" && m.done,
+    );
+    expect(settled).toBeGreaterThan(-1);
+    expect(frames[settled + 1]).toMatchObject({
+      type: "cf_agent_chat_messages",
+      messages: [],
+    });
     ws.close();
   });
 });
@@ -193,6 +234,19 @@ describe("DemoBudget per-client share", () => {
       reason: "client",
     });
     expect((await budget.take("clientb00002")).ok).toBe(true);
+  });
+
+  it("peek spends nothing; take spends the unit", async () => {
+    const budget = env.DemoBudget.getByName("global");
+    for (let i = 0; i < 5; i++)
+      expect((await budget.take("peekclient01")).ok).toBe(true);
+    for (let i = 0; i < 10; i++)
+      expect(await budget.peek("peekclient01")).toMatchObject({ ok: true });
+    expect((await budget.take("peekclient01")).ok).toBe(true);
+    expect(await budget.peek("peekclient01")).toMatchObject({
+      ok: false,
+      reason: "client",
+    });
   });
 
   it("a /48 shares 12 turns and 30 sessions across its /64s", async () => {

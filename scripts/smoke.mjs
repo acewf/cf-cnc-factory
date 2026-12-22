@@ -6,6 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -141,6 +142,66 @@ function chatOverWebSocket(session, text) {
   });
 }
 
+// The built page, in a real browser, under the Content-Security-Policy: it
+// must load, open its WebSocket and answer a chat turn with no violation.
+// Playwright is not a dependency of this repo: PLAYWRIGHT_DIR names an
+// install of it (its folder under node_modules); without it this is skipped.
+async function pageUnderCsp() {
+  const dir = process.env.PLAYWRIGHT_DIR;
+  if (!dir) {
+    console.log("SKIP  page under the CSP (set PLAYWRIGHT_DIR to run it)");
+    return;
+  }
+  const { firefox } = createRequire(join(dir, "package.json"))("playwright");
+  const browser = await firefox.launch();
+  try {
+    const page = await browser.newPage();
+    const problems = [];
+    page.on("console", (m) => {
+      if (/content security policy|violat/i.test(m.text()))
+        problems.push(m.text());
+    });
+    page.on("pageerror", (e) => problems.push(String(e)));
+    await page.addInitScript(() =>
+      document.addEventListener("securitypolicyviolation", (e) =>
+        (window.__csp = window.__csp ?? []).push(
+          `${e.violatedDirective} ${e.blockedURI}`,
+        ),
+      ),
+    );
+    const sockets = [];
+    page.on("websocket", (ws) => sockets.push(ws.url()));
+    const response = await page.goto(`http://${BASE}/`);
+    check(
+      "the page is served with the CSP and the other security headers",
+      Boolean(response.headers()["content-security-policy"]) &&
+        response.headers()["x-content-type-options"] === "nosniff",
+      JSON.stringify(response.headers()),
+    );
+    await page.getByText("Reset demo").waitFor({ timeout: 15000 });
+    await page.waitForTimeout(3000);
+    check(
+      "the app opens its WebSocket under connect-src 'self'",
+      sockets.some((u) => u.includes("/agents/factory-agent/")),
+      sockets.join(","),
+    );
+    await page.locator("textarea").fill("hello");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(4000);
+    const violations = [
+      ...problems,
+      ...(await page.evaluate(() => window.__csp ?? [])),
+    ];
+    check(
+      "no CSP violation while loading, connecting and chatting",
+      violations.length === 0,
+      violations.join(" | "),
+    );
+  } finally {
+    await browser.close();
+  }
+}
+
 try {
   // Workflow callbacks find the agent by class name, so the bundle must keep
   // the names (criterion 19).
@@ -153,6 +214,20 @@ try {
   );
   await waitUp();
   const get = (path, init) => fetch(`http://${BASE}${path}`, init);
+  const health = await get("/api/health");
+  check(
+    "/api/health carries the security headers",
+    health.headers
+      .get("content-security-policy")
+      ?.includes("default-src 'self'") &&
+      health.headers.get("x-content-type-options") === "nosniff" &&
+      health.headers
+        .get("strict-transport-security")
+        ?.includes("max-age=31536000") &&
+      health.headers.get("referrer-policy") ===
+        "strict-origin-when-cross-origin" &&
+      health.headers.get("permissions-policy")?.includes("camera=()"),
+  );
   const post = (path, body, headers = { Origin: ORIGIN }) =>
     get(path, {
       method: "POST",
@@ -281,6 +356,7 @@ try {
     sub.opened && !sub.frames.join("").includes(child),
     sub.frames.join("").slice(0, 300),
   );
+  await pageUnderCsp();
 } catch (e) {
   check("wrangler dev starts", false, String(e));
 } finally {

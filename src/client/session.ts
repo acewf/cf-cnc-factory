@@ -25,7 +25,12 @@ export async function obtainSession(
   });
   if (!res.ok) {
     if (res.status === 429) {
-      throw new Error("Too many new demo sessions from this network today.");
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      throw new Error(
+        body.error === "daily_limit"
+          ? "The demo has issued its sessions for today; try again after 00:00 UTC."
+          : "Too many new demo sessions from this network today.",
+      );
     }
     throw new Error("Could not start a demo session.");
   }

@@ -163,3 +163,15 @@ Done: one high, two medium, six low and six informational findings.
 Close the abuse paths: server-issued signed session ids with a per-network daily cap, a per-network share of the daily AI budget, a WebSocket frame filter that drops unused frame types, rate-limits and size-caps frames and rebuilds chat history on the server, a cached panel snapshot, short life for empty sessions, rate limits on every API route, stripped internal SDK headers, an Origin allow-list, an atomic reminder cap and an expiring passcode cookie.
 
 Done: signed session names (`POST /api/session`, HMAC under `SESSION_SECRET`, 10 per network per day) carry a keyed hash of the client network that keys a per-client 6-of-25 share of the AI budget; a frame filter in `FactoryAgent` closes oversize frames and floods, drops the unused history and tool frames and rebuilds a chat request from stored history plus one new text message; the snapshot is cached, empty sessions are deleted after an hour and idle ones after 2 days, every `/api/*` route is rate-limited, internal SDK headers are stripped, WebSocket and POST origins are allow-listed, the reminder cap is claimed before the first await, and the passcode cookie is a signed 24-hour `__Host-` cookie; unit tests for each piece and smoke and Miniflare checks for the real flow.
+
+## 2026-12-22 — Assistant → security review sub-agent, part 1 review (summary)
+
+Re-attack the first security fix: many sockets per session, writes from cheap frames, refused turns, session-name lifetime, IPv6 ranges, and whether the new limits can lock out a real user.
+
+Done: one blocker (frame budget per connection with unlimited sockets) fixed, then approved; part 1 merged and deployed with a new session-signing secret.
+
+## 2026-12-22 — Assistant → implementation sub-agent, security fixes part 2 (summary)
+
+Make refused turns write nothing, roll back dropped requests in the UI, close the oldest socket at the cap, time out a stuck turn, explain the global session cap, add security headers and a content security policy, block external images in model output, harden CI, match quota errors by code, and document the deploy token, the WAF rule and the per-network limits.
+
+Done: the frame layer now answers a turn the cheap guards refuse (too long, session limit, local rate window, a budget peek that spends nothing) with unstored response frames, resets the client history on a dropped request, closes the oldest socket at the cap and frees a stuck turn after 120 s; the Worker explains the global session cap, adds the CSP and security headers to `/api/*` and `public/_headers` (checked in Firefox, with one zod eval probe disabled), model markdown renders no images, quota errors match on code 4006, CI is read-only with pinned actions, and the README documents the token, the WAF rule and the limits.

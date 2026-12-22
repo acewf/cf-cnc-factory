@@ -4,6 +4,7 @@ import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { MAX_USER_CHARS } from "../../guards";
 import { ExamplePrompts } from "./ExamplePrompts";
+import { NO_IMAGES } from "../markdown";
 import { isToolCallText, TOOL_CALL_NOTE } from "../toolCallText";
 
 function Message({
@@ -42,6 +43,7 @@ function Message({
               className="max-w-[95%] text-text-primary"
               plugins={{ code }}
               controls={false}
+              components={NO_IMAGES}
               isAnimating={animating}
             >
               {part.text}

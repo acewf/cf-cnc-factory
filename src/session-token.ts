@@ -14,7 +14,8 @@ const NAME =
 /** The shape only: what a /agents/factory-agent/<name> path may hold. */
 export const SESSION_NAME_PATTERN =
   "[0-9a-f]{32}-[0-9a-f]{12}-[0-9a-f]{12}-[0-9]{5}-[0-9a-f]{32}";
-export const MAX_AGE_DAYS = 7;
+/** As long as an idle session lives (IDLE_DAYS in agent.ts). */
+export const MAX_AGE_DAYS = 2;
 
 const dayOf = (nowMs: number) =>
   String(Math.floor(nowMs / 86_400_000)).padStart(5, "0");

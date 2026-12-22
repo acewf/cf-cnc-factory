@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   inner: vi.fn(async (..._a: unknown[]) => {}),
+  connect: vi.fn(async (..._a: unknown[]) => {}),
   streamText: vi.fn(),
   createWorkersAI: vi.fn(),
   model: vi.fn((..._a: unknown[]) => "model-handle"),
@@ -18,7 +19,7 @@ vi.mock("@cloudflare/ai-chat", () => ({
     state: unknown;
     name =
       "0123456789abcdef0123456789abcdef-aabbccddeeff-112233445566-20000-0123456789abcdef0123456789abcdef";
-    onConnect = vi.fn(async (..._a: unknown[]) => {});
+    onConnect = (...a: unknown[]) => h.connect(...a);
     conns: { id: string }[] = [];
     getConnections = () => this.conns;
     onMessage = (...a: unknown[]) => h.inner(...a);
@@ -79,12 +80,17 @@ function make(
   opts: {
     budgetOk?: boolean;
     refusal?: "global" | "client";
+    text?: string;
     rateOk?: boolean;
     vars?: object;
   } = {},
 ) {
   const budget = {
     take: vi.fn(async () => ({
+      ok: opts.budgetOk ?? true,
+      reason: opts.budgetOk === false ? opts.refusal : undefined,
+    })),
+    peek: vi.fn(async () => ({
       ok: opts.budgetOk ?? true,
       reason: opts.budgetOk === false ? opts.refusal : undefined,
     })),
@@ -599,51 +605,207 @@ describe("the frame filter wraps onMessage (H1)", () => {
     expect(b.close).toHaveBeenCalledWith(1008, expect.any(String));
     expect(a.close).not.toHaveBeenCalled();
   });
-  it("refuses a fourth socket", async () => {
+  it("closes the oldest socket at the cap and takes the new one", async () => {
     const { agent } = make();
     const a = agent as unknown as {
-      conns: { id: string }[];
+      conns: { id: string; close: ReturnType<typeof vi.fn> }[];
       onConnect: (c: unknown, x: unknown) => Promise<void>;
     };
-    a.conns.push({ id: "1" }, { id: "2" }, { id: "3" });
-    const ok = conn();
-    await a.onConnect(ok, {});
-    expect(ok.close).not.toHaveBeenCalled();
-    a.conns.push({ id: "4" });
-    const over = conn();
-    await a.onConnect(over, {});
-    expect(over.close).toHaveBeenCalledWith(1008, expect.any(String));
-  });
-  it("takes one chat turn at a time, and not twice within 3 s", async () => {
-    const { agent } = make();
-    const c = conn() as {
-      id: string;
-      close: unknown;
-      send: ReturnType<typeof vi.fn>;
+    const mk = (id: string) => ({ id, close: vi.fn() });
+    const join = async (c: ReturnType<typeof mk>) => {
+      a.conns.push(c);
+      await a.onConnect(c, {});
     };
-    c.send = vi.fn();
-    let release!: () => void;
-    h.inner.mockImplementationOnce(
-      () => new Promise<void>((r) => (release = r)),
+    const [c1, c2, c3, c4, c5] = ["1", "2", "3", "4", "5"].map(mk);
+    for (const c of [c1, c2, c3]) await join(c);
+    expect([c1, c2, c3].every((c) => c.close.mock.calls.length === 0)).toBe(
+      true,
     );
-    const first = agent.onMessage(c as never, chatFrame([user("one")]));
-    await agent.onMessage(c as never, chatFrame([user("two")]));
-    expect(h.inner).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(c.send.mock.calls[0][0])).toMatchObject({
-      type: "cf_agent_use_chat_response",
-      id: "req1",
-      done: true,
+    await join(c4);
+    expect(c1.close).toHaveBeenCalledWith(1008, expect.any(String));
+    expect(c4.close).not.toHaveBeenCalled();
+    expect(h.connect).toHaveBeenCalledTimes(4);
+    a.conns.splice(0, 1);
+    await join(c5);
+    expect(c2.close).toHaveBeenCalledTimes(1);
+    expect(c3.close).not.toHaveBeenCalled();
+    expect(c5.close).not.toHaveBeenCalled();
+  });
+  it("says nothing about a connect that throws, and closes with 1011", async () => {
+    const { agent } = make();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.connect.mockRejectedValueOnce(new Error("boom\n    at stack frame"));
+    const c = conn();
+    await (
+      agent as unknown as {
+        onConnect: (c: unknown, x: unknown) => Promise<void>;
+      }
+    ).onConnect(c, {});
+    expect(c.close).toHaveBeenCalledWith(1011, "Internal error");
+    err.mockRestore();
+  });
+  describe("chat requests before ai-chat stores them", () => {
+    const c = () => {
+      const x = { id: "c1", close: vi.fn(), send: vi.fn() };
+      return x;
+    };
+    const sent = (x: { send: ReturnType<typeof vi.fn> }) =>
+      x.send.mock.calls.map((a) => JSON.parse(a[0] as string));
+
+    it("takes one chat turn at a time, and not twice within 3 s", async () => {
+      const { agent } = make();
+      const x = c();
+      let release!: () => void;
+      h.inner.mockImplementationOnce(
+        () => new Promise<void>((r) => (release = r)),
+      );
+      const first = agent.onMessage(x as never, chatFrame([user("one")]));
+      await agent.onMessage(x as never, chatFrame([user("two")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(1));
+      expect(sent(x)[0]).toMatchObject({
+        type: "cf_agent_use_chat_response",
+        id: "req1",
+        done: true,
+      });
+      release();
+      await first;
+      // The turn is over, but it began under 3 s ago.
+      await agent.onMessage(x as never, chatFrame([user("three")]));
+      expect(h.inner).toHaveBeenCalledTimes(1);
+      expect(x.send).toHaveBeenCalledTimes(4);
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 3500);
+      await agent.onMessage(x as never, chatFrame([user("four")]));
+      vi.useRealTimers();
+      expect(h.inner).toHaveBeenCalledTimes(2);
     });
-    release();
-    await first;
-    // The turn is over, but it began under 3 s ago.
-    await agent.onMessage(c as never, chatFrame([user("three")]));
-    expect(h.inner).toHaveBeenCalledTimes(1);
-    expect(c.send).toHaveBeenCalledTimes(2);
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.now() + 3500);
-    await agent.onMessage(c as never, chatFrame([user("four")]));
-    vi.useRealTimers();
-    expect(h.inner).toHaveBeenCalledTimes(2);
+    it("a dropped request resets the client's history to the stored one", async () => {
+      const { agent } = make();
+      const stored = [user("kept")];
+      (agent as unknown as { messages: unknown[] }).messages = stored;
+      const x = c();
+      await agent.onMessage(x as never, chatFrame([user("one")]));
+      await agent.onMessage(x as never, chatFrame([user("two")]));
+      const frames = sent(x);
+      expect(frames[0]).toMatchObject({
+        type: "cf_agent_use_chat_response",
+        done: true,
+      });
+      expect(frames[1]).toEqual({
+        type: "cf_agent_chat_messages",
+        messages: stored,
+      });
+    });
+    it("a stuck turn stops blocking after 120 s", async () => {
+      const { agent } = make();
+      const x = c();
+      h.inner.mockImplementationOnce(() => new Promise<void>(() => {}));
+      void agent.onMessage(x as never, chatFrame([user("one")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 60_000);
+      await agent.onMessage(x as never, chatFrame([user("two")]));
+      expect(h.inner).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 61_000);
+      await agent.onMessage(x as never, chatFrame([user("three")]));
+      vi.useRealTimers();
+      expect(h.inner).toHaveBeenCalledTimes(2);
+    });
+    it("a timed-out turn finishing late does not clear the turn that replaced it", async () => {
+      const { agent } = make();
+      const x = c();
+      let finishFirst!: () => void;
+      h.inner.mockImplementationOnce(
+        () => new Promise<void>((r) => (finishFirst = r)),
+      );
+      h.inner.mockImplementationOnce(() => new Promise<void>(() => {}));
+      void agent.onMessage(x as never, chatFrame([user("one")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(1));
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 130_000);
+      void agent.onMessage(x as never, chatFrame([user("two")]));
+      await vi.waitFor(() => expect(h.inner).toHaveBeenCalledTimes(2));
+      finishFirst();
+      await vi.advanceTimersByTimeAsync(0);
+      // The second turn still runs: a third request is dropped, not started.
+      vi.setSystemTime(Date.now() + 5000);
+      await agent.onMessage(x as never, chatFrame([user("three")]));
+      vi.useRealTimers();
+      expect(h.inner).toHaveBeenCalledTimes(2);
+    });
+    it.each([
+      ["too long", { text: "x".repeat(1001) }, "over 1000 characters"],
+      [
+        "the client's share",
+        { budgetOk: false, refusal: "client" as const },
+        "your share",
+      ],
+      [
+        "the day's cap",
+        { budgetOk: false, refusal: "global" as const },
+        "allowance for today",
+      ],
+    ])(
+      "a turn refused for %s is answered here and never reaches ai-chat",
+      async (_n, o, text) => {
+        const { agent, budget } = make(o);
+        const x = c();
+        await agent.onMessage(
+          x as never,
+          chatFrame([user((o as { text?: string }).text ?? "hello")]),
+        );
+        expect(h.inner).not.toHaveBeenCalled();
+        expect(budget.take).not.toHaveBeenCalled();
+        const frames = sent(x);
+        expect(frames.at(-1)).toMatchObject({
+          id: "req1",
+          body: "",
+          done: true,
+        });
+        const deltas = frames
+          .filter((f) => f.body)
+          .map((f) => JSON.parse(f.body))
+          .filter((b) => b.type === "text-delta");
+        expect(deltas[0].delta).toContain(text);
+        expect(
+          frames.every((f) => f.type === "cf_agent_use_chat_response"),
+        ).toBe(true);
+      },
+    );
+    it("refuses a session at its turn limit without storing", async () => {
+      const { agent } = make({ vars: { SESSION_TURN_LIMIT: "1" } });
+      await chat(agent, ["first"]);
+      const x = c();
+      await agent.onMessage(x as never, chatFrame([user("second")]));
+      expect(h.inner).not.toHaveBeenCalled();
+      expect(JSON.stringify(sent(x))).toContain("message limit");
+    });
+    it("peeks the budget, never spends it, and lets an allowed turn through", async () => {
+      const { agent, budget } = make();
+      await agent.onMessage(c() as never, chatFrame([user("hello")]));
+      expect(budget.peek).toHaveBeenCalledWith(CLIENT, "112233445566");
+      expect(budget.take).not.toHaveBeenCalled();
+      expect(h.inner).toHaveBeenCalledTimes(1);
+    });
+    it("keeps a local CHAT_RATE window: 6 turns a minute", async () => {
+      const { agent } = make();
+      vi.useFakeTimers();
+      const x = c();
+      for (let i = 0; i < 7; i++) {
+        vi.setSystemTime(Date.now() + 4000);
+        await agent.onMessage(x as never, chatFrame([user(`q${i}`)]));
+      }
+      vi.useRealTimers();
+      expect(h.inner).toHaveBeenCalledTimes(6);
+      expect(JSON.stringify(sent(x))).toContain("too fast");
+    });
+    it("lets the turn through when the peek itself fails", async () => {
+      const { agent, budget } = make();
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      budget.peek.mockRejectedValueOnce(new Error("do down"));
+      await agent.onMessage(c() as never, chatFrame([user("hello")]));
+      expect(h.inner).toHaveBeenCalledTimes(1);
+      err.mockRestore();
+    });
   });
 });
