@@ -261,12 +261,19 @@ describe("the model call", () => {
     expect(o.stopWhen).toBeDefined();
     expect(o.system).toContain("Lathe 2 waits for inserts");
     expect(Object.keys(o.tools)).toHaveLength(10);
-    expect(o.prepareStep({ stepNumber: 0 })).toEqual({
+    expect(o.prepareStep({ stepNumber: 0, steps: [] })).toEqual({
       activeTools: ["get_tool_status", "remember_note"],
       toolChoice: { type: "tool", toolName: "get_tool_status" },
     });
-    expect(o.prepareStep({ stepNumber: 1 }).toolChoice).toBe("auto");
-    expect(o.prepareStep({ stepNumber: 2 })).toEqual({ toolChoice: "none" });
+    const called = [{ toolCalls: [{ toolName: "get_tool_status" }] }];
+    expect(o.prepareStep({ stepNumber: 1, steps: called })).toEqual({
+      activeTools: ["remember_note"],
+      toolChoice: "auto",
+    });
+    expect(o.prepareStep({ stepNumber: 2, steps: called })).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
   });
 
   it("a quota error reaches the user as the quota sentence and exhausts the day", async () => {

@@ -13,6 +13,7 @@ import {
   normalizeAiBinding,
   normalizeSseEvent,
 } from "../src/ai-binding";
+import { stepPolicy } from "../src/intent";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -65,15 +66,38 @@ async function turn(ai: Ai) {
 }
 
 describe("normalizeSseEvent", () => {
-  it("drops response and top-level tool_calls when choices is present", () => {
+  it("drops response and tool_calls when their OpenAI-style twins are there", () => {
     expect(
       normalizeSseEvent({
-        choices: [{ delta: { content: "a" } }],
+        choices: [{ delta: { content: "a", tool_calls: [{ index: 0 }] } }],
         response: "a",
         tool_calls: [{ name: "x" }],
         usage: { n: 1 },
       }),
-    ).toEqual({ choices: [{ delta: { content: "a" } }], usage: { n: 1 } });
+    ).toEqual({
+      choices: [{ delta: { content: "a", tool_calls: [{ index: 0 }] } }],
+      usage: { n: 1 },
+    });
+  });
+  it("keeps a legacy-only response (no delta.content string)", () => {
+    const e = { choices: [{ delta: {} }], response: "text", tool_calls: [] };
+    expect(normalizeSseEvent(e)).toEqual({
+      choices: [{ delta: {} }],
+      response: "text",
+    });
+    const e2 = { choices: [{ delta: { role: "assistant" } }], response: "t" };
+    expect(normalizeSseEvent(e2)).toBe(e2);
+  });
+  it("keeps legacy-only tool_calls (non-empty, no delta.tool_calls)", () => {
+    const e = {
+      choices: [{ delta: { content: "" } }],
+      response: "",
+      tool_calls: [{ name: "get_oee", arguments: "{}" }],
+    };
+    expect(normalizeSseEvent(e)).toEqual({
+      choices: [{ delta: { content: "" } }],
+      tool_calls: [{ name: "get_oee", arguments: "{}" }],
+    });
   });
   it("leaves events without choices alone", () => {
     const e = { response: "", usage: { n: 1 } };
@@ -98,6 +122,139 @@ describe("createSseNormalizer", () => {
     expect(whole).not.toContain('"response":"Hel"');
     expect(whole).toContain('"content":"Hel"');
     expect(whole.endsWith("data: [DONE]\n\n")).toBe(true);
+  });
+});
+
+describe("line framing", () => {
+  const crlf = (t: string) => t.replace(/\n/g, "\r\n");
+  it("streams CRLF events incrementally and de-duplicates them", async () => {
+    const input = crlf(fixture("forced-tool.sse"));
+    const out = streamOf(input, 9).pipeThrough(createSseNormalizer());
+    const reader = out.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+    // the first line comes out before the input is finished
+    expect(new TextDecoder().decode(first.value)).toMatch(/\r\n$/);
+    reader.releaseLock();
+    const { calls, errors } = await turn(normalizeAiBinding(fakeAi(input, 9)));
+    expect(errors).toEqual([]);
+    expect(calls).toEqual([
+      { toolName: "get_tool_status", input: { only_due: true, limit: 1 } },
+    ]);
+  });
+  it("de-duplicates a data line inside a multi-line event", async () => {
+    const input =
+      'event: message\nid: 7\ndata: {"choices":[{"delta":{"content":"A"}}],"response":"A","tool_calls":[]}\n\n';
+    const out = await collect(
+      streamOf(input, 5).pipeThrough(createSseNormalizer()),
+    );
+    expect(out).toBe(
+      'event: message\nid: 7\ndata: {"choices":[{"delta":{"content":"A"}}]}\n\n',
+    );
+  });
+});
+
+describe("empty tool lists", () => {
+  it("are removed with tool_choice before the binding is called", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const ai = {
+      run: async (_m: string, inputs: Record<string, unknown>) => {
+        seen.push({ ...inputs });
+        return { response: "ok" };
+      },
+    } as unknown as Ai;
+    const w = normalizeAiBinding(ai);
+    await w.run(
+      "m" as never,
+      { tools: [], tool_choice: "none", x: 1 } as never,
+    );
+    await w.run(
+      "m" as never,
+      { tools: [{ a: 1 }], tool_choice: "auto" } as never,
+    );
+    expect(seen[0]).toEqual({ x: 1 });
+    expect(seen[1]).toEqual({ tools: [{ a: 1 }], tool_choice: "auto" });
+  });
+});
+
+describe("per-step requests with the step policy", () => {
+  it("sends no tools field on the last step", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const tool = (n: string) => ({
+      description: n,
+      inputSchema: z.object({}),
+      execute: async () => ({ ok: true }),
+    });
+    const tools = { a: tool("a"), b: tool("b") };
+    const called: string[] = [];
+    const ai = {
+      run: async (_m: string, inputs: Record<string, unknown>) => {
+        seen.push(JSON.parse(JSON.stringify(inputs)));
+        const n = seen.length;
+        const evt = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+        const body =
+          n < 3
+            ? evt({
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      tool_calls: [
+                        {
+                          id: `c${n}`,
+                          index: 0,
+                          type: "function",
+                          function: {
+                            name: n === 1 ? "a" : "b",
+                            arguments: "{}",
+                          },
+                        },
+                      ],
+                    },
+                    finish_reason: "tool_calls",
+                  },
+                ],
+              })
+            : evt({
+                choices: [
+                  {
+                    index: 0,
+                    delta: { content: "done" },
+                    finish_reason: "stop",
+                  },
+                ],
+              });
+        return streamOf(body + "data: [DONE]\n\n");
+      },
+    } as unknown as Ai;
+    const route = { group: "t", tools: ["a", "b"] as never[], force: null };
+    const result = streamText({
+      model: createWorkersAI({ binding: normalizeAiBinding(ai) })("m"),
+      prompt: "x",
+      tools,
+      stopWhen: stepCountIs(3),
+      prepareStep: ({ stepNumber, steps }) =>
+        stepPolicy(
+          route,
+          stepNumber,
+          steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)),
+        ) as never,
+    });
+    let text = "";
+    for await (const p of result.fullStream) {
+      if (p.type === "text-delta") text += p.text;
+      if (p.type === "tool-call") called.push(p.toolName);
+    }
+    expect(called).toEqual(["a", "b"]);
+    expect(text).toBe("done");
+    const names = (i: Record<string, unknown>) =>
+      (i.tools as { function: { name: string } }[] | undefined)?.map(
+        (t) => t.function.name,
+      );
+    expect(names(seen[0])).toEqual(["a", "b"]);
+    expect(names(seen[1])).toEqual(["b"]);
+    expect("tools" in seen[2]).toBe(false);
+    expect("tool_choice" in seen[2]).toBe(false);
   });
 });
 

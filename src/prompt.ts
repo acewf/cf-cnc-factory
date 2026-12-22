@@ -21,6 +21,7 @@ const RULES = [
   "- Under 150 words unless asked; use a markdown table for per-machine figures.",
   "- For a shift report call start_shift_report and say progress shows in the panel.",
   "- You cannot change anything on a machine. Your only writes are notes, stop classifications in this session, reports and reminders.",
+  "- After a tool result arrives, answer the user in plain words from it. Never write JSON or a tool call in your reply.",
   "- Refuse off-topic requests in one sentence.",
 ].join("\n");
 

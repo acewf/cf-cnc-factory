@@ -103,15 +103,26 @@ export interface StepPolicy {
   toolChoice: ToolChoice;
 }
 
-/** Step 0 forces the first tool, step 1 lets the model follow up (explain_stop
- *  after list_stops), step 2 and later answer in text. */
-export function stepPolicy(route: Route, stepNumber: number): StepPolicy {
-  if (stepNumber >= 2) return { toolChoice: "none" };
-  if (stepNumber === 0 && FORCE_FIRST_TOOL && route.force) {
-    return {
-      activeTools: route.tools,
-      toolChoice: { type: "tool", toolName: route.force },
-    };
+/** Step 0 forces the first tool (or "auto" for the unrouted group). Step 1
+ *  offers only the routed tools not yet called, so the model cannot repeat one
+ *  (list_stops then explain_stop still works); with none left it sends no tool
+ *  at all. Step 2, the last, sends no tools: the model has to answer in words. */
+export function stepPolicy(
+  route: Route,
+  stepNumber: number,
+  called: readonly string[] = [],
+): StepPolicy {
+  if (stepNumber >= 2) return { activeTools: [], toolChoice: "none" };
+  if (stepNumber === 0) {
+    if (FORCE_FIRST_TOOL && route.force) {
+      return {
+        activeTools: route.tools,
+        toolChoice: { type: "tool", toolName: route.force },
+      };
+    }
+    return { activeTools: route.tools, toolChoice: "auto" };
   }
-  return { activeTools: route.tools, toolChoice: "auto" };
+  const left = route.tools.filter((t) => !called.includes(t));
+  if (left.length === 0) return { activeTools: [], toolChoice: "none" };
+  return { activeTools: left, toolChoice: "auto" };
 }

@@ -4,52 +4,94 @@
 // arguments double. This wraps the AI binding and drops the legacy copies from
 // every streamed event that carries `choices`, before the provider sees it.
 
-/** Drop the legacy duplicates of one parsed SSE chunk; returns it unchanged
- *  when it has no `choices` array. */
+/** Drop the legacy duplicates of one parsed SSE chunk, each only where its
+ *  OpenAI-style twin is there: `response` when `choices[0].delta.content` is a
+ *  string, top-level `tool_calls` when `choices[0].delta.tool_calls` is present
+ *  or the top-level array is empty. A legacy-only chunk loses nothing; a chunk
+ *  without a `choices` array is returned unchanged. */
 export function normalizeSseEvent(json: unknown): unknown {
   if (!json || typeof json !== "object" || Array.isArray(json)) return json;
   const chunk = json as Record<string, unknown>;
   if (!Array.isArray(chunk.choices)) return json;
-  const { response: _r, tool_calls: _t, ...rest } = chunk;
-  return rest;
+  const first: unknown = chunk.choices[0];
+  const delta =
+    first && typeof first === "object"
+      ? (first as { delta?: unknown }).delta
+      : undefined;
+  const d =
+    delta && typeof delta === "object"
+      ? (delta as Record<string, unknown>)
+      : {};
+  const dropResponse = typeof d.content === "string";
+  const dropToolCalls =
+    d.tool_calls != null ||
+    (Array.isArray(chunk.tool_calls) && chunk.tool_calls.length === 0);
+  if (!dropResponse && !dropToolCalls) return json;
+  const out = { ...chunk };
+  if (dropResponse) delete out.response;
+  if (dropToolCalls) delete out.tool_calls;
+  return out;
 }
 
-/** One SSE event (the lines between blank lines) with its JSON data
- *  normalised; anything else is returned as it came. */
-function normalizeEventText(event: string): string {
-  const lines = event.split("\n");
-  if (lines.length !== 1 || !lines[0].startsWith("data:")) return event;
-  const data = lines[0].slice(5).trim();
-  if (!data.startsWith("{")) return event;
+/** One SSE line (no line ending) with its JSON `data:` payload normalised;
+ *  anything else (`event:`, `id:`, comments, `[DONE]`, non-JSON) as it came. */
+function normalizeLine(line: string): string {
+  if (!line.startsWith("data:")) return line;
+  const data = line.slice(5).trim();
+  if (!data.startsWith("{")) return line;
   try {
     const parsed = JSON.parse(data) as unknown;
     const out = normalizeSseEvent(parsed);
-    return out === parsed ? event : `data: ${JSON.stringify(out)}`;
+    return out === parsed ? line : `data: ${JSON.stringify(out)}`;
   } catch {
-    return event;
+    return line;
   }
 }
 
-/** A byte transform that re-frames SSE events (split on a blank line, so an
- *  event may span chunks) and normalises each one. */
+/** A byte transform that handles each complete line as the provider's SSE
+ *  decoder does (split on "\n", a trailing "\r" is part of the ending), so
+ *  CRLF framing and events of several `data:`/`event:`/`id:` lines stream
+ *  line by line and each JSON `data:` line is de-duplicated on its own. */
 export function createSseNormalizer(): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = "";
+  const emit = (
+    controller: TransformStreamDefaultController<Uint8Array>,
+    raw: string,
+    ending: string,
+  ) => {
+    const cr = raw.endsWith("\r");
+    const line = cr ? raw.slice(0, -1) : raw;
+    controller.enqueue(
+      encoder.encode(normalizeLine(line) + (cr ? "\r" : "") + ending),
+    );
+  };
   return new TransformStream({
     transform(chunk, controller) {
       buffer += decoder.decode(chunk, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-      for (const e of events)
-        controller.enqueue(encoder.encode(normalizeEventText(e) + "\n\n"));
+      let i: number;
+      while ((i = buffer.indexOf("\n")) !== -1) {
+        emit(controller, buffer.slice(0, i), "\n");
+        buffer = buffer.slice(i + 1);
+      }
     },
     flush(controller) {
       buffer += decoder.decode();
-      if (buffer)
-        controller.enqueue(encoder.encode(normalizeEventText(buffer)));
+      if (buffer) emit(controller, buffer, "");
     },
   });
+}
+
+/** An empty tool list (the SDK sends `tools: []` when a step offers none) is
+ *  removed with its `tool_choice`, so Workers AI gets no tool definitions. */
+function dropEmptyTools(inputs: unknown): void {
+  if (!inputs || typeof inputs !== "object") return;
+  const i = inputs as Record<string, unknown>;
+  if (Array.isArray(i.tools) && i.tools.length === 0) {
+    delete i.tools;
+    delete i.tool_choice;
+  }
 }
 
 /** The binding with `run` streaming a normalised SSE body; every other result
@@ -59,6 +101,7 @@ export function normalizeAiBinding(ai: Ai): Ai {
     get(target, prop) {
       if (prop === "run") {
         return async (...args: unknown[]) => {
+          dropEmptyTools(args[1]);
           const out: unknown = await (
             target.run as (...a: unknown[]) => Promise<unknown>
           ).apply(target, args);
