@@ -1,0 +1,18 @@
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"response":"","tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"content":"O"},"finish_reason":null}],"response":"O","tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"content":"EE "},"finish_reason":null}],"response":"EE ","tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"content":"77.0"},"finish_reason":null}],"response":77,"tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"content":"% on day"},"finish_reason":null}],"response":"% on day","tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[{"index":0,"delta":{"content":" 16"},"finish_reason":"stop"}],"response":16,"tool_calls":[]}
+
+data: {"id":"chatcmpl-8fabe731-9dd1-48c3-b197-2fe4f47b1601","choices":[],"tool_calls":[]}
+
+data: {"response":""}
+
+data: [DONE]
+
