@@ -101,20 +101,40 @@ describe("normalizeSseEvent", () => {
     };
     expect(normalizeSseEvent(e)).toEqual({ choices: e.choices });
   });
-  it("keeps top-level tool_calls when delta.tool_calls is [] or differs", () => {
+  it("keeps top-level tool_calls when delta.tool_calls is empty or missing", () => {
     const calls = [{ name: "get_oee", arguments: "{}" }];
     const e = { choices: [{ delta: { tool_calls: [] } }], tool_calls: calls };
     expect(normalizeSseEvent(e)).toBe(e);
-    const e2 = {
+    const e2 = { choices: [{ delta: { content: "" } }], tool_calls: calls };
+    expect(normalizeSseEvent(e2)).toBe(e2);
+  });
+  it("drops an odd-typed legacy fragment next to a present delta.tool_calls", () => {
+    const e = {
       choices: [
-        {
-          delta: {
-            tool_calls: [{ function: { name: "get_oee", arguments: "{" } }],
-          },
-        },
+        { delta: { tool_calls: [{ function: { arguments: "77.0" } }] } },
       ],
-      tool_calls: calls,
+      tool_calls: [{ arguments: 77 }],
     };
+    expect(normalizeSseEvent(e)).toEqual({ choices: e.choices });
+  });
+  it("drops a numeric response beside a differing delta.content", () => {
+    expect(
+      normalizeSseEvent({
+        choices: [{ delta: { content: "77.0" } }],
+        response: 77,
+      }),
+    ).toEqual({ choices: [{ delta: { content: "77.0" } }] });
+    expect(
+      normalizeSseEvent({
+        choices: [{ delta: { content: " 16" } }],
+        response: 16,
+      }),
+    ).toEqual({ choices: [{ delta: { content: " 16" } }] });
+  });
+  it("keeps a numeric response when delta.content is missing or empty", () => {
+    const e = { choices: [{ delta: { content: "" } }], response: 77 };
+    expect(normalizeSseEvent(e)).toBe(e);
+    const e2 = { choices: [{ delta: {} }], response: 77 };
     expect(normalizeSseEvent(e2)).toBe(e2);
   });
   it("keeps a legacy-only response (no delta.content string)", () => {
@@ -330,6 +350,15 @@ describe("through the provider and streamText", () => {
     );
     expect(errors).toEqual([]);
     expect(text).toBe("Hello there");
+  });
+  it("numeric tokens: raw stream doubles, normalised gives OEE 77.0% on day 16", async () => {
+    const raw = await turn(fakeAi(fixture("numeric.sse")));
+    expect(raw.text).not.toBe("OEE 77.0% on day 16");
+    const { text, errors } = await turn(
+      normalizeAiBinding(fakeAi(fixture("numeric.sse"), 17)),
+    );
+    expect(errors).toEqual([]);
+    expect(text).toBe("OEE 77.0% on day 16");
   });
   it("raw stream reproduces the bug: tool call arguments garbled", async () => {
     const { calls, errors } = await turn(fakeAi(fixture("forced-tool.sse")));

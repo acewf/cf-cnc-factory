@@ -4,31 +4,14 @@
 // arguments double. This wraps the AI binding and drops the legacy copies from
 // every streamed event that carries `choices`, before the provider sees it.
 
-/** The function name and arguments of a tool-call fragment in either shape
- *  (legacy `{name, arguments}` or OpenAI-style `{function: {name, arguments}}`). */
-function callKey(c: unknown): string {
-  const o = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
-  const f = (
-    o.function && typeof o.function === "object" ? o.function : o
-  ) as Record<string, unknown>;
-  let args = f.arguments ?? null;
-  if (typeof args === "string") {
-    try {
-      args = JSON.parse(args);
-    } catch {
-      // partial JSON fragment: compared as the text it is
-    }
-  }
-  return JSON.stringify([f.name ?? null, args]);
-}
-
-/** Drop the legacy duplicates of one parsed SSE chunk, each only when it is
- *  empty or provably the same as its OpenAI-style twin: `response` when it is
- *  "" or equals `choices[0].delta.content`; top-level `tool_calls` when it is
- *  empty or carries the same names and arguments, in order, as
- *  `choices[0].delta.tool_calls`. Anything else (a legacy-only chunk, or a
- *  twin that differs) is kept, so nothing is lost. A chunk without a `choices`
- *  array is returned unchanged. */
+/** Drop the legacy duplicates of one parsed SSE chunk. The OpenAI-style field
+ *  is authoritative whenever it carries something, whatever type or value the
+ *  legacy one has (a numeric token arrives as `response: 77` beside
+ *  `delta.content: "77.0"`): `response` goes when it is empty or
+ *  `choices[0].delta.content` is a non-empty string; top-level `tool_calls`
+ *  goes when it is empty or `choices[0].delta.tool_calls` is a non-empty array.
+ *  A legacy-only chunk (no OpenAI-style text or calls) keeps its field, so
+ *  nothing is lost. A chunk without a `choices` array is returned unchanged. */
 export function normalizeSseEvent(json: unknown): unknown {
   if (!json || typeof json !== "object" || Array.isArray(json)) return json;
   const chunk = json as Record<string, unknown>;
@@ -43,16 +26,14 @@ export function normalizeSseEvent(json: unknown): unknown {
       ? (delta as Record<string, unknown>)
       : {};
   const dropResponse =
-    typeof chunk.response === "string" &&
-    (chunk.response === "" || chunk.response === d.content);
+    chunk.response === "" ||
+    chunk.response === null ||
+    (typeof d.content === "string" && d.content !== "" && "response" in chunk);
   const top = chunk.tool_calls;
-  const twin = d.tool_calls;
   const dropToolCalls =
     Array.isArray(top) &&
     (top.length === 0 ||
-      (Array.isArray(twin) &&
-        twin.length === top.length &&
-        twin.every((t, i) => callKey(t) === callKey(top[i]))));
+      (Array.isArray(d.tool_calls) && d.tool_calls.length > 0));
   if (!dropResponse && !dropToolCalls) return json;
   const out = { ...chunk };
   if (dropResponse) delete out.response;

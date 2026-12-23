@@ -175,3 +175,9 @@ Done: one blocker (frame budget per connection with unlimited sockets) fixed, th
 Make refused turns write nothing, roll back dropped requests in the UI, close the oldest socket at the cap, time out a stuck turn, explain the global session cap, add security headers and a content security policy, block external images in model output, harden CI, match quota errors by code, and document the deploy token, the WAF rule and the per-network limits.
 
 Done: the frame layer now answers a turn the cheap guards refuse (too long, session limit, local rate window, a budget peek that spends nothing) with unstored response frames, resets the client history on a dropped request, closes the oldest socket at the cap and frees a stuck turn after 120 s; the Worker explains the global session cap, adds the CSP and security headers to `/api/*` and `public/_headers` (checked in Firefox, with one zod eval probe disabled), model markdown renders no images, quota errors match on code 4006, CI is read-only with pinned actions, and the README documents the token, the WAF rule and the limits.
+
+## 2026-12-23 — Assistant → implementation sub-agent, numeric tokens (summary)
+
+The first validation runs on the live site called the right tools every time, but every figure in the answers came out doubled ("7777.00%"). Workers AI sends numeric tokens in its legacy field as JSON numbers, which the narrowed de-duplication rule no longer recognised as copies. Treat the OpenAI-style text as authoritative whenever it is present, with a test built from a captured stream.
+
+Done: the stream normaliser now drops the legacy `response` whenever `delta.content` has text and the legacy `tool_calls` whenever `delta.tool_calls` has entries (legacy-only chunks are kept); a trimmed capture of the numeric stream shows the raw binding doubling and the normalised one giving "OEE 77.0% on day 16".
