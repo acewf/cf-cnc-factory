@@ -71,7 +71,7 @@ The eight example prompts were each run 3 times against the live site https://de
 What failed on the way, and was fixed:
 
 - Workers AI streams each token twice (legacy and OpenAI-style fields); a stream normaliser keeps one copy ([#5](https://github.com/acewf/cf-cnc-factory/pull/5)), and numeric tokens sent as JSON numbers are handled too ([#11](https://github.com/acewf/cf-cnc-factory/pull/11)). In the first validation runs prompts 2, 4 and 6 showed doubled numbers ("7777.00%"); after #11 they were re-run for runs 1 and 2 (marked in the table).
-- Llama re-called tools and printed calls as JSON; a step policy and read-only follow-ups stop that ([#6](https://github.com/acewf/cf-cnc-factory/pull/6), [#7](https://github.com/acewf/cf-cnc-factory/pull/7)).
+- Llama re-called tools and printed calls as JSON; a step policy and read-only follow-ups reduce that ([#6](https://github.com/acewf/cf-cnc-factory/pull/6), [#7](https://github.com/acewf/cf-cnc-factory/pull/7)).
 - Fleet questions narrowed to a machine the model picked; a machine filter guard and code-computed one-line summaries fix that ([#7](https://github.com/acewf/cf-cnc-factory/pull/7), [#8](https://github.com/acewf/cf-cnc-factory/pull/8)).
 
 During the validation window the per-network limits were raised temporarily (the global 25-turn daily cap was unchanged) and restored afterwards.
@@ -102,6 +102,8 @@ During the validation window the per-network limits were raised temporarily (the
 | 8   | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 1   | 2026-12-23 00:17                    | `remember_note`            | Y             | pass   |
 | 8   |                                                                  | 2   | 2026-12-23 00:18                    | `remember_note`            | Y             | pass   |
 | 8   |                                                                  | 3   | 2026-12-24 00:17                    | `remember_note`            | Y             | pass   |
+
+Pass = the intended tool(s) were called, the answer's figures equal the key, and no figure was invented; some answers leave out secondary details (prompt 2's stop detail, prompt 6's time and correction). Prompt 7's scheduled follow-up (about Lathe 2 T03, 120 s after the report) was not exercised by these runs, since each run ended about 10 s after the report arrived; the report itself was checked.
 
 ## Demo access
 
