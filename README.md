@@ -66,42 +66,42 @@ Suggested follow-ups (not buttons): "Classify that stop as a CNC alarm" (`classi
 
 ## Validated prompts
 
-Each prompt is to be run three times against the live deployment. The rules:
+The eight example prompts were each run 3 times against the live site https://demo.undrd.app with Llama 3.3 only (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`, no fallback model). Each run used a fresh session and was driven by a headless browser clicking the example buttons, over two UTC days (23 and 24 Dec 2026). "Figures match" means the answer's figures equal the "Try it" answer key above. All 24 runs passed.
 
-- Llama 3.3 only (`MODEL` in `src/model.ts`; there is no fallback model anywhere in the repo).
-- Each run uses a fresh session (Reset demo).
-- Runs are spread over at least two UTC days, because 24 runs use most of a day's free allowance.
-- A prompt with a failed run gets a note naming the observed failure (no tool call, JSON printed as text, wrong tool, wrong or invented figure, truncated answer) and the measures tried (intent routing, forced first tool, the shorter description, `FORCE_FIRST_TOOL`).
-- A failing prompt keeps its example button, and its note says "may need a retry".
+What failed on the way, and was fixed:
 
-Not run yet: the live model needs the owner's Cloudflare account, so every cell reads "pending — run after deploy".
+- Workers AI streams each token twice (legacy and OpenAI-style fields); a stream normaliser keeps one copy ([#5](https://github.com/acewf/cf-cnc-factory/pull/5)), and numeric tokens sent as JSON numbers are handled too ([#11](https://github.com/acewf/cf-cnc-factory/pull/11)). In the first validation runs prompts 2, 4 and 6 showed doubled numbers ("7777.00%"); after #11 they were re-run for runs 1 and 2 (marked in the table).
+- Llama re-called tools and printed calls as JSON; a step policy and read-only follow-ups stop that ([#6](https://github.com/acewf/cf-cnc-factory/pull/6), [#7](https://github.com/acewf/cf-cnc-factory/pull/7)).
+- Fleet questions narrowed to a machine the model picked; a machine filter guard and code-computed one-line summaries fix that ([#7](https://github.com/acewf/cf-cnc-factory/pull/7), [#8](https://github.com/acewf/cf-cnc-factory/pull/8)).
 
-| Date (UTC)                 | Prompt                                                           | Run | Tool(s) called             | Figures match (Y/N)        | Pass/fail                  |
-| -------------------------- | ---------------------------------------------------------------- | --- | -------------------------- | -------------------------- | -------------------------- |
-| pending — run after deploy | Which machine needs a tool change first?                         | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Which machine needs a tool change first?                         | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Which machine needs a tool change first?                         | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | What was the OEE for the last shift, and why is it below target? | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Explain the longest stop in the last shift.                      | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Explain the longest stop in the last shift.                      | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Explain the longest stop in the last shift.                      | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Show the six big losses for the last 7 days.                     | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Show the six big losses for the last 7 days.                     | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Show the six big losses for the last 7 days.                     | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Is any tool wearing faster than usual?                           | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Is any tool wearing faster than usual?                           | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Is any tool wearing faster than usual?                           | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Were there any out-of-tolerance readings today?                  | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Run the shift report for the last shift.                         | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Run the shift report for the last shift.                         | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Run the shift report for the last shift.                         | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 1   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 2   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
-| pending — run after deploy | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 3   | pending — run after deploy | pending — run after deploy | pending — run after deploy |
+During the validation window the per-network limits were raised temporarily (the global 25-turn daily cap was unchanged) and restored afterwards.
+
+| #   | Prompt                                                           | Run | Date (UTC)                          | Tool(s) called             | Figures match | Result |
+| --- | ---------------------------------------------------------------- | --- | ----------------------------------- | -------------------------- | ------------- | ------ |
+| 1   | Which machine needs a tool change first?                         | 1   | 2026-12-23 00:16                    | `get_tool_status`          | Y             | pass   |
+| 1   |                                                                  | 2   | 2026-12-23 00:17                    | `get_tool_status`          | Y             | pass   |
+| 1   |                                                                  | 3   | 2026-12-24 00:16                    | `get_tool_status`          | Y             | pass   |
+| 2   | What was the OEE for the last shift, and why is it below target? | 1   | 2026-12-23 00:25 (re-run after #11) | `get_oee`                  | Y             | pass   |
+| 2   |                                                                  | 2   | 2026-12-23 00:28 (re-run after #11) | `get_oee`                  | Y             | pass   |
+| 2   |                                                                  | 3   | 2026-12-24 00:16                    | `get_oee`                  | Y             | pass   |
+| 3   | Explain the longest stop in the last shift.                      | 1   | 2026-12-23 00:16                    | `list_stops, explain_stop` | Y             | pass   |
+| 3   |                                                                  | 2   | 2026-12-23 00:17                    | `list_stops, explain_stop` | Y             | pass   |
+| 3   |                                                                  | 3   | 2026-12-24 00:16                    | `list_stops, explain_stop` | Y             | pass   |
+| 4   | Show the six big losses for the last 7 days.                     | 1   | 2026-12-23 00:26 (re-run after #11) | `get_losses`               | Y             | pass   |
+| 4   |                                                                  | 2   | 2026-12-23 00:28 (re-run after #11) | `get_losses`               | Y             | pass   |
+| 4   |                                                                  | 3   | 2026-12-24 00:16                    | `get_losses`               | Y             | pass   |
+| 5   | Is any tool wearing faster than usual?                           | 1   | 2026-12-23 00:16                    | `get_tool_status`          | Y             | pass   |
+| 5   |                                                                  | 2   | 2026-12-23 00:18                    | `get_tool_status`          | Y             | pass   |
+| 5   |                                                                  | 3   | 2026-12-24 00:16                    | `get_tool_status`          | Y             | pass   |
+| 6   | Were there any out-of-tolerance readings today?                  | 1   | 2026-12-23 00:28 (re-run after #11) | `get_measurements`         | Y             | pass   |
+| 6   |                                                                  | 2   | 2026-12-23 00:28 (re-run after #11) | `get_measurements`         | Y             | pass   |
+| 6   |                                                                  | 3   | 2026-12-24 00:16                    | `get_measurements`         | Y             | pass   |
+| 7   | Run the shift report for the last shift.                         | 1   | 2026-12-23 00:17                    | `start_shift_report`       | Y             | pass   |
+| 7   |                                                                  | 2   | 2026-12-23 00:18                    | `start_shift_report`       | Y             | pass   |
+| 7   |                                                                  | 3   | 2026-12-24 00:17                    | `start_shift_report`       | Y             | pass   |
+| 8   | Remember: Lathe 2 is waiting for CNMG inserts until Friday.      | 1   | 2026-12-23 00:17                    | `remember_note`            | Y             | pass   |
+| 8   |                                                                  | 2   | 2026-12-23 00:18                    | `remember_note`            | Y             | pass   |
+| 8   |                                                                  | 3   | 2026-12-24 00:17                    | `remember_note`            | Y             | pass   |
 
 ## Demo access
 
@@ -120,7 +120,7 @@ Not run yet: the live model needs the owner's Cloudflare account, so every cell 
 ## Known limitations
 
 - **Free-plan budget.** 25 AI turns a day, shared by chat, report narratives and any other Workers AI use on the account (local dev with the remote AI binding included). On a busy day a reviewer will see the "allowance used up" reply.
-- **Llama 3.3 tool calling.** The model can print a tool call as text, pick the wrong tool or answer without one. Intent routing and the forced first tool reduce this; what remains is recorded in the [validated-prompts table](#validated-prompts).
+- **Llama 3.3 tool calling.** The model can print a tool call as text, pick the wrong tool or answer without one. Intent routing and the forced first tool reduce this; all eight example prompts passed 3 runs each on the live site (see the [validated-prompts table](#validated-prompts)), but other wordings are not validated.
 - **Frozen clock.** The data is a recording and "now" never moves.
 - **Limits are per network.** One IPv4 address or IPv6 /64 gets 10 new sessions and 6 AI turns a day (an IPv6 /48 gets 30 and 12 across its /64s), and all clients share the 25-turn global cap and 500 new sessions a day. Several people behind one address share their network's allowance.
 - **Cloudflare's own script.** Cloudflare may inject an inline `/cdn-cgi/challenge-platform` script into pages; the Content-Security-Policy blocks it (no inline script is allowed). The app does not use it. Turn off Cloudflare JavaScript Detections for this host to avoid the console error the blocked script causes.
