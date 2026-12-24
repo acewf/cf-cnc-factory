@@ -181,3 +181,31 @@ Done: the frame layer now answers a turn the cheap guards refuse (too long, sess
 The first validation runs on the live site called the right tools every time, but every figure in the answers came out doubled ("7777.00%"). Workers AI sends numeric tokens in its legacy field as JSON numbers, which the narrowed de-duplication rule no longer recognised as copies. Treat the OpenAI-style text as authoritative whenever it is present, with a test built from a captured stream.
 
 Done: the stream normaliser now drops the legacy `response` whenever `delta.content` has text and the legacy `tool_calls` whenever `delta.tool_calls` has entries (legacy-only chunks are kept); a trimmed capture of the numeric stream shows the raw binding doubling and the normalised one giving "OEE 77.0% on day 16".
+
+## 2026-12-22 — Assistant → security review sub-agent, part 2 review (summary)
+
+Review the hardening change: refused turns answered before anything is stored, the content security policy in a real browser, socket replacement, quota-error matching, and the deploy and WAF instructions against Cloudflare's plan limits.
+
+Done: one blocker (the documented WAF rule needs a host condition the Free plan does not allow, and its obvious workaround would have rate-limited the production dashboard) fixed in the README, then approved, merged and deployed.
+
+## 2026-12-22 — Owner
+
+> make this repo public if there is no major security blockers
+
+Done: re-scanned the whole history, including the pull-request refs, for the deploy token, the account id and token-shaped strings (none found), made the repository public, and turned on Dependabot alerts, secret scanning and push protection.
+
+## 2026-12-23 — Assistant → review sub-agent, numeric tokens (summary)
+
+Review the numeric-token fix: stream every captured response through the normaliser, the provider and the AI SDK with both line endings and many chunk sizes, and check nothing is doubled or lost.
+
+Done: approved, merged and deployed.
+
+## 2026-12-23 and 2026-12-24 — Assistant (validation runs)
+
+Ran the eight example prompts three times each against the live site with a headless browser, a fresh session per run, over two UTC days, and compared every answer with the README's answer key. The first runs exposed the doubled numbers fixed above; prompts 2, 4 and 6 were re-run after the fix. All 24 runs passed.
+
+## 2026-12-24 — Assistant → implementation sub-agent, validated prompts (summary)
+
+Fill the README's validated-prompts table from the runs, say how they were run and what was fixed on the way, and bring this file up to date.
+
+Done: the README's validated-prompts table now holds the 24 runs (all passed) with a paragraph on how they were run and what was fixed on the way, and the known limitations no longer call the prompts unvalidated.
